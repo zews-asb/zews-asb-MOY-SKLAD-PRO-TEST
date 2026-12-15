@@ -4,6 +4,7 @@ import { accounting, catalogActions, catalogItems, catalogReasons, exactDuplicat
 
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const option=(value,label,current)=>'<option value="'+h(value)+'"'+(value===current?' selected':'')+'>'+h(label)+'</option>'
+const makerModel=data=>[data.manufacturer,data.model].filter(value=>value?.trim()).join(' · ')
 const defaults=['шт.','м','м²','м³','кг','г','л','компл.','упак.']
 const limits={manufacturer:120,model:120,article:120,unit:60,description:2000}
 
@@ -85,6 +86,11 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
         const data=row.details
         const isArchive=archived(row)
         const inherited=isArchive&&!row.archived
+        const isItem=row.kind==='item'
+        const subtitle=isItem?makerModel(data):''
+        const details=keys=>keys.filter(key=>data[key]?.trim()).map(key=>
+          '<dt>'+fields[key]+'</dt><dd class="warehouse-text">'+h(data[key])+'</dd>').join('')
+        const accountingDetail='<dt>Вид учёта</dt><dd>'+h(accounting[data.accounting])+'</dd>'
         const actions=inherited?'':row.archived
           ? '<button data-action="restore">Восстановить</button>'+
             (!list.some(child=>child.parentId===row.id)?'<button data-action="delete">Удалить</button>':'')
@@ -92,18 +98,20 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
             (row.kind==='item'?'<button data-copy>Копировать</button>':'')+
             '<button data-action="archive">Архивировать</button>'
         return '<article class="place-details catalog-details"><h2>'+h(row.name)+'</h2>'+
+          (subtitle?'<p class="catalog-subtitle">'+h(subtitle)+'</p>':'')+
           '<p class="place-meta">'+h(row.parentId?path(row.parentId):row.kind==='item'?'Без категории':'Корневая категория')+
           (isArchive?' · Архив':'')+'</p>'+
           (row.kind==='item'?'<div class="place-tabs" aria-label="Карточка имущества">'+
             [['balances','Остатки'],['history','История'],['description','Описание']].map(([id,name])=>
               '<button data-item-tab="'+id+'" aria-pressed="'+(itemTab===id)+'">'+name+'</button>').join('')+'</div>':'')+
-          (row.kind==='item'&&itemTab==='description'?'<dl class="catalog-data">'+Object.entries(fields).filter(([key])=>data[key]).map(([key,label])=>
-            '<dt>'+label+'</dt><dd class="warehouse-text">'+h(data[key])+'</dd>').join('')+
-            '<dt>Вид учёта</dt><dd>'+h(accounting[data.accounting])+'</dd></dl>'+
+          (row.kind==='item'&&itemTab==='description'?'<dl class="catalog-data">'+details(Object.keys(fields))+
+            accountingDetail+'</dl>'+
             (data.attributes.length?'<h3>Технические характеристики</h3><dl class="catalog-data">'+
             data.attributes.map(a=>'<dt>'+h(a.name)+'</dt><dd>'+h([a.value,a.unit].filter(Boolean).join(' '))+'</dd>').join('')+
             '</dl>':''):'')+
-          '<details><summary>Сведения</summary><dl><dt>Создано</dt><dd>'+
+          '<details><summary>Сведения</summary><dl class="catalog-data">'+
+          (isItem?details(['manufacturer','model','article','unit'])+accountingDetail:'')+
+          '<dt>Создано</dt><dd>'+
           h(stockDate(row.createdAt))+'</dd><dt>Изменено</dt><dd>'+
           h(stockDate(row.updatedAt))+'</dd></dl></details>'+
           (actions?'<div class="place-actions">'+actions+'</div>':'')+(row.id===currentId?distribution:'')+
@@ -146,7 +154,7 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
             '<datalist id="catalog-units">'+unitValues.map(unit=>'<option value="'+h(unit)+'"></option>').join('')+'</datalist>'+
             '<label for="catalog-accounting">Вид учёта</label><select id="catalog-accounting" name="accounting">'+
             Object.entries(accounting).map(([value,label])=>option(value,label,values.accounting)).join('')+'</select>'+
-            '<p role="status" data-duplicates></p><div class="place-actions" data-duplicate-actions></div><h3>Технические характеристики</h3><div data-attributes>'+
+            '<div role="status" data-duplicates></div><div class="place-actions" data-duplicate-actions></div><h3>Технические характеристики</h3><div data-attributes>'+
             attributes(values.attributes)+'</div><button type="button" data-add-attribute>Добавить характеристику</button>':'')+
           '<div class="place-actions"><button class="primary">Сохранить</button><button type="button" data-cancel>Отмена</button></div></form>'
       }
@@ -207,14 +215,18 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
           const exact=exactDuplicate(entries,candidate)||(unchangedCopy?source:null)
           form.querySelector('[data-duplicate-actions]').innerHTML=duplicateActions(exact)
           saveButton.disabled=submitting||Boolean(exact)
-          warning.dataset.match=exact?'exact':''
           if (exact) {
-            warning.textContent='⚠ '+catalogReasons.duplicate_item
+            warning.dataset.match='exact'
+            warning.innerHTML='<span aria-hidden="true">⚠</span> '+h(catalogReasons.duplicate_item)
             return {exact}
           }
           const original=draft.type==='catalog.edit'&&!draft.replaceId?entries.get(draft.id):null
           const similar=similarForEdit(entries,candidate,original)
-          warning.textContent=similar.length?'Возможный дубликат: '+similar.slice(0,3).map(row=>row.name).join(', '):''
+          warning.dataset.match=similar.length?'similar':''
+          warning.innerHTML=similar.length?'<p>Возможный дубликат:</p><ul>'+similar.slice(0,3).map(row=>{
+            const subtitle=makerModel(row.details)
+            return '<li>'+h(row.name)+(subtitle?' · '+h(subtitle):'')+'</li>'
+          }).join('')+'</ul>':''
           return {similar}
         }
         if (warning) {

@@ -238,7 +238,8 @@ export function mount(root,store,cloud,places,catalog,stock){
     const ticket=++stamp
     try{
       for (const button of nav.querySelectorAll('button[data-page]')) button.setAttribute('aria-current', button.dataset.page===topRoute(page)?'page':'false')
-      back.hidden=!history.state?.skladBack
+      root.dataset.home=String(page==='Главная')
+      back.hidden=page==='Главная'||!history.state?.skladBack
       if(page==='Поиск') {
         const owner=cloud.session()?.id
         if(!owner) {section.innerHTML='<h1>Найти имущество</h1><p>Войдите для поиска имущества.</p>';return}

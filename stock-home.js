@@ -3,6 +3,15 @@ import { decimal, displayDecimal, moneyScale, quantityScale, rubles, stockDate, 
 import { loanRows } from './stock-custody.js'
 
 const qty=value=>displayDecimal(decimal(value,quantityScale),quantityScale)
+const quickActions=[
+  ['receipt','Приход','M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5'],
+  ['expense','Расход','M12 16V4m-5 5 5-5 5 5M4 16v5h16v-5'],
+  ['transfer','Перемещение','M4 8h16l-4-4m4 12H4l4 4'],
+  ['issue','Выдача','M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8v-2a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v2'],
+  ['return','Возврат','m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12h-2'],
+  ['search','Найти имущество','M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 5 5']
+]
+
 export function homeMarkup(snapshot,sources,pending,conflicts,attention) {
   const data=snapshot?.confirmed
   const active=sources.warehouses.filter(row=>!row.deleted&&!row.archived&&!row.createConflict)
@@ -28,14 +37,16 @@ export function homeMarkup(snapshot,sources,pending,conflicts,attention) {
     ['На руках',monetary(heldValue)],['Активные склады',confirmedWarehouses.length],
     ['Карточки в собственности',data?actualCount:'—'],['Позиций на руках',data?confirmedLoans.length:'—']]
   const drafts=snapshot?.operations.filter(op=>op.command.type==='document'&&op.status==='draft').length||0
-  return '<h1>Главная</h1><p class="place-meta"><time datetime="'+localDay()+'">'+stockDate(localDay())+'</time> · '+(navigator.onLine?'Подтверждённые показатели':'Без интернета · подтверждённые данные устройства')+'</p>'+
+  return '<div class="stock-home"><h1>Главная</h1><p class="place-meta stock-home-status"><time datetime="'+localDay()+'">'+stockDate(localDay())+'</time> · '+(navigator.onLine?'Подтверждённые показатели':'Без интернета · подтверждённые данные устройства')+'</p>'+
     '<div class="metrics stock-metrics">'+metrics.map(([label,value])=>'<div><label>'+label+'</label><strong>'+value+'</strong></div>').join('')+'</div>'+
     (data?.valuation?.unknown_items?'<p role="status">Оценка неполная. У части имущества стоимость неизвестна.</p>':'')+
     (pending?'<p>Ожидают синхронизации: '+pending+'</p>':'')+
     (active.length!==confirmedWarehouses.length||projectedCount!==actualCount||projectedLoans.length!==confirmedLoans.length?
       '<p class="place-meta">Предварительно: склады '+active.length+' · карточки '+projectedCount+' · позиции на руках '+projectedLoans.length+'</p>':'')+
-    '<div class="stock-row-actions stock-home-actions">'+[['receipt','Приход'],['expense','Расход'],['transfer','Перемещение'],['issue','Выдача'],['return','Возврат']]
-      .map(([id,label])=>'<button data-home-op="'+id+'">'+label+'</button>').join('')+'<button data-home-search>Найти имущество</button></div>'+
+    '<div class="stock-row-actions stock-home-actions">'+quickActions.map(([id,label,path])=>
+      '<button type="button" '+(id==='search'?'data-home-search':'data-home-op="'+id+'"')+'>'+
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>'+
+      '<span>'+label+'</span></button>').join('')+'</div>'+
     '<h2>Требует внимания</h2><div class="stock-attention">'+[
       ['low','Требуется пополнение',low.length],['unplaced','Не размещено',unplacedCount],
       ['overdue','Просроченные возвраты',overdue.length],['conflicts','Конфликты синхронизации',conflicts],['drafts','Черновики',drafts]]
@@ -45,7 +56,7 @@ export function homeMarkup(snapshot,sources,pending,conflicts,attention) {
         escape(sources.items.get(row.item_id)?.name||'Карточка имущества')+'</button><p>Остаток: '+qty(row.available)+
         ' · минимум: '+qty(row.minimum)+' · не хватает: '+
         displayDecimal(decimal(row.minimum,quantityScale)-decimal(row.available,quantityScale),quantityScale)+'</p></article>').join('')||
-          '<p>По сохранённым данным пополнение не требуется.</p>'):'')
+          '<p>По сохранённым данным пополнение не требуется.</p>'):'')+'</div>'
 }
 
 export function thresholdMarkup(snapshot,itemId) {
