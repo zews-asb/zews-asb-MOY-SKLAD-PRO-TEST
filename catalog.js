@@ -65,6 +65,14 @@ export function duplicates(rows,proposal) {
   })
 }
 
+// Soft similarity depends only on the four matching fields, not technical
+ // attributes or description. Exact duplicate validation is independent.
+export function similarForEdit(rows,proposal,original) {
+  const key=({name,details={}})=>[name,details.manufacturer,details.model,details.article].map(norm)
+  if (original && key(original).every((value,i)=>value===key(proposal)[i])) return []
+  return duplicates(rows,proposal)
+}
+
 const searchFields=new WeakMap()
 function fieldsForSearch(entry) {
   let fields=searchFields.get(entry)

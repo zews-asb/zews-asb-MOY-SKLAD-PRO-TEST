@@ -1,6 +1,6 @@
 import { stockDate } from './stock-format.js'
 import { ancestry, descendants } from './places.js'
-import { accounting, catalogActions, catalogItems, catalogReasons, duplicates, exactDuplicate, fields, itemIdentity, revision, suggested } from './catalog.js'
+import { accounting, catalogActions, catalogItems, catalogReasons, exactDuplicate, fields, itemIdentity, revision, similarForEdit, suggested } from './catalog.js'
 
 const h=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const option=(value,label,current)=>'<option value="'+h(value)+'"'+(value===current?' selected':'')+'>'+h(label)+'</option>'
@@ -196,6 +196,8 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
       const form=section.querySelector('[data-catalog-form]')
       if (form) {
         const warning=form.querySelector('[data-duplicates]')
+        const saveButton=form.querySelector('button.primary')
+        let submitting=false
         function showMatches(entries,values) {
           const candidate=proposal(values)
           const source=entries.get(draft.copySourceId)
@@ -204,11 +206,14 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
             itemIdentity(candidate)===draft.copyIdentity
           const exact=exactDuplicate(entries,candidate)||(unchangedCopy?source:null)
           form.querySelector('[data-duplicate-actions]').innerHTML=duplicateActions(exact)
+          saveButton.disabled=submitting||Boolean(exact)
+          warning.dataset.match=exact?'exact':''
           if (exact) {
-            warning.textContent=catalogReasons.duplicate_item
+            warning.textContent='⚠ '+catalogReasons.duplicate_item
             return {exact}
           }
-          const similar=duplicates(entries,candidate)
+          const original=draft.type==='catalog.edit'&&!draft.replaceId?entries.get(draft.id):null
+          const similar=similarForEdit(entries,candidate,original)
           warning.textContent=similar.length?'Возможный дубликат: '+similar.slice(0,3).map(row=>row.name).join(', '):''
           return {similar}
         }
@@ -222,7 +227,8 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
         form.onsubmit=async event=>{
           event.preventDefault()
           const button=event.submitter||form.querySelector("button.primary")
-          if (button.disabled) return
+          if (button.disabled||submitting) return
+          submitting=true
           button.disabled=true
           const edited=draft
           try {
@@ -243,7 +249,11 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
           } catch(error) {
             if (form.isConnected) section.querySelector('[role=alert]').textContent=error.message
           } finally {
-            button.disabled=false
+            submitting=false
+            if (form.isConnected && draft===edited) {
+              if (warning) showMatches(buttonRows,currentValues(form))
+              else button.disabled=false
+            }
           }
         }
       }

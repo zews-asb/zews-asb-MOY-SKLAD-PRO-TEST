@@ -66,6 +66,9 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 .catalog-editor legend { font-weight: 650; }
 .catalog-editor [data-duplicates] { color: var(--accent); font-weight: 650; }
 .catalog-editor [data-duplicates]:empty { display:none; }
+.catalog-editor [data-duplicates][data-match=exact] { color:#b42318; font-weight:750; }
+:root[data-theme=dark] .catalog-editor [data-duplicates][data-match=exact] { color:#ffb4a9; }
+.catalog-editor button.primary:disabled { opacity:.55; cursor:not-allowed; }
 .catalog-details h2 { margin-top: 0; overflow-wrap: anywhere; }
 .catalog-data { display: grid; grid-template-columns: minmax(0,.9fr) minmax(0,1.1fr); gap: 5px 12px; }
 .catalog-details .catalog-data dd { margin: 0; overflow-wrap: anywhere; }
