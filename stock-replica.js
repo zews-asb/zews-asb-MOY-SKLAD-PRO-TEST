@@ -196,6 +196,7 @@ export async function confirmedReplica(rows,local,operations,scope) {
   const balances=['home','refs','docs'].includes(scope?.view)?[]:
     item?read(['balances',item],itemIndex):
     scope?.view==='balances'?scopedBalances():
+    scope?.view==='operation'&&scope.allSources?read(['balances']):
     scope?.view==='operation'?Promise.all([source?.warehouseId?
       read([source.warehouseId,source.placeId||''],'by-group'):[],
       ...[...new Set(formLines?.map(line=>line.itemId))].map(id=>read(['balances',id],itemIndex))]).then(lists=>lists.flat()):

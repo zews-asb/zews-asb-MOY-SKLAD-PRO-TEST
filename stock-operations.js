@@ -10,10 +10,13 @@ export const normalizeQuantity=normalizeDecimal
 export const coordinates=(warehouseId,placeId)=>({warehouseId,placeId:placeId||null})
 export const samePlace=(a,b)=>a?.warehouseId===b?.warehouseId&&(a?.placeId||null)===(b?.placeId||null)
 const positionKey=(item,instance,location)=>JSON.stringify([item,instance||null,location.warehouseId,location.placeId||null,null])
-export function outgoingStock(snapshot,origin) {
+export function outgoingStock(snapshot,filter={}) {
   return [...snapshot.tentative.balances].flatMap(([key,quantity])=>{
     const [itemId,instanceId,warehouseId,placeId,loanId]=JSON.parse(key)
-    return quantity>0n&&!loanId&&samePlace(origin,{warehouseId,placeId})?[{itemId,instanceId,quantity}]:[]
+    return quantity>0n&&!loanId&&warehouseId&&
+      (!filter.warehouseId||filter.warehouseId===warehouseId)&&
+      (filter.placeId===undefined||filter.placeId===placeId)?
+      [{itemId,instanceId,quantity,from:coordinates(warehouseId,placeId)}]:[]
   })
 }
 export function lineRemainder(snapshot,origin,lines) {

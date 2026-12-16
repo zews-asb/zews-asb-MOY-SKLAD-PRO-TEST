@@ -109,7 +109,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
       const balanceScope={view:'balances',limit:balanceLimit+1,filters:{...filters},names:items}
       let snapshot=await stock.snapshot(owner,screen==='balances'?
         balanceScope:
-        editing(screen)?{view:'operation',source:{warehouseId:currentModel?.warehouseId||currentModel?.lines?.[0]?.from?.warehouseId||startOptions?.warehouseId||defaultWarehouse,
+        editing(screen)?{view:'operation',allSources:moving(screen)||Boolean(currentModel&&moving(editorScreen(currentModel.kind))),source:{warehouseId:currentModel?.warehouseId||currentModel?.lines?.[0]?.from?.warehouseId||startOptions?.warehouseId||defaultWarehouse,
           placeId:currentModel?.placeId??currentModel?.lines?.[0]?.from?.placeId??startOptions?.placeId},lines:currentModel?.lines||[],draftKinds:!currentModel&&!startOptions?draftKinds:null}:
         screen==='passport'?{view:'item',item:passport.item}:{view:screen==='docs'?'docs':'refs'})
       const posted=screen==='docs'&&postedId?await stock.operation(owner,postedId):null
@@ -157,6 +157,16 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         model.expenseDetails||={}
         model.warehouseId??=model.lines[0]?.[moving(screen)?'from':'to']?.warehouseId||''
         model.placeId??=model.lines[0]?.[moving(screen)?'from':'to']?.placeId||''
+        if(moving(screen)) {
+          // Older drafts and journal copies used a shared header. Freeze their actual sources before changing filters.
+          for(const line of model.lines) line.from=coordinates(
+            (line.from||line.originalSource)?.warehouseId||model.warehouseId,
+            (line.from||line.originalSource)?(line.from||line.originalSource).placeId:model.placeId)
+          if(!model.sourceFilters) {
+            model.placeId=model.warehouseId?model.placeId||'none':''
+            model.sourceFilters=true
+          }
+        }
         model.destinationWarehouse??=model.lines[0]?.to?.warehouseId||''
         model.destinationPlace??=model.lines[0]?.to?.placeId||''
       }
@@ -168,12 +178,12 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
               condition:line.instance.condition,acquired_on:line.instance.acquiredOn,acquisition_cost:line.unitCost,
               warranty_until:line.instance.warrantyUntil,note:line.instance.note})).find(row=>row.id===id)
       }
-      function addOutgoing(itemId,instanceId,toPlace) {
-        addDocumentLine(model.lines,{id:crypto.randomUUID(),itemId,quantity:'1',...(instanceId?{instanceId,
+      function addOutgoing(itemId,instanceId,from,toPlace) {
+        addDocumentLine(model.lines,{id:crypto.randomUUID(),itemId,quantity:'1',from,...(instanceId?{instanceId,
           ...(screen==='issue'?{condition:instanceInfo(instanceId)?.condition||'unchecked'}:{})}:{}),
           ...(toPlace?{destinationPlace:toPlace}:{})},candidate=>
           !quantityIssue(candidate,items.get(itemId)?.details.accounting) &&
-          samePlace(sourceFor(candidate),origin()) && (screen!=='transfer'||
+          samePlace(candidate.from,from) && (screen!=='transfer'||
           samePlace(targetFor(candidate),targetFor({destinationPlace:toPlace}))))
       }
       function addLoan(id) {
@@ -190,8 +200,9 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         startOptions=null
         model={objectId:crypto.randomUUID(),kind:options.kind||(screen==='expense'?'consume':screen),date:localDay(),
           employeeId:options.employeeId||'',workObjectId:options.workObjectId||'',
-          warehouseId:options.warehouseId||(available.length===1?available[0].id:''),
-          placeId:options.placeId||'',destinationWarehouse:options.placeOnly?options.warehouseId||'':'',
+          warehouseId:options.warehouseId||(!moving(screen)&&available.length===1?available[0].id:''),
+          placeId:options.placeId||(moving(screen)&&options.warehouseId?'none':''),
+          ...(moving(screen)?{sourceFilters:true}:{}),destinationWarehouse:options.placeOnly?options.warehouseId||'':'',
           destinationPlace:'',receiptDetails:{},expenseDetails:{},note:'',lines:[],initialSearch:options.name||''}
         if(options.loanId) addLoan(options.loanId)
         else if (quick && options.itemId && screen==='receipt' && items.has(options.itemId)) {
@@ -199,12 +210,20 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           if(options.individual) Object.assign(line,{instanceId:crypto.randomUUID(),instance:{condition:'unchecked'}})
           model.lines.push(line)
         } else if (quick && options.itemId && model.warehouseId && (!options.individual||options.instanceId)) {
-          addOutgoing(options.itemId,options.instanceId)
+          addOutgoing(options.itemId,options.instanceId,coordinates(options.warehouseId,options.placeId))
         }
       }
       function placeOptions(warehouse,selected) {
         return option('','Не размещено',selected)+optionsFor(warehouse)
           .map(row=>option(row.id,path(places,row.id),selected)).join('')
+      }
+      function sourcePlaceOptions(warehouse,selected) {
+        const choices=available.filter(w=>!warehouse||w.id===warehouse).flatMap(w=>
+          optionsFor(w.id).map(row=>option(row.id,(warehouse?'':w.name+' / ')+path(places,row.id),selected)))
+        return option('','Все места',selected)+option('none','Не размещено',selected)+choices.join('')
+      }
+      function sourceLabel(location) {
+        return (warehouses.find(w=>w.id===location?.warehouseId)?.name||'Склад недоступен')+' / '+path(places,location?.placeId)
       }
       function linePlaceOptions(warehouse,selected) {
         return option('','Общее место назначения',selected)+option('none','Не размещено',selected)+
@@ -214,9 +233,9 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
       }
       function locationFields(warehouseName,placeName,w,p,title,optional=false,hidden=false) {
         return '<div class="stock-location"'+(hidden?' hidden':'')+'><label>'+title+'<select name="'+warehouseName+'" aria-label="'+title+'">'+
-          option('','Выберите склад',w)+available.map(row=>option(row.id,row.name,w)).join('')+'</select></label>'+
+          option('',moving(screen)&&!optional?'Все склады':'Выберите склад',w)+available.map(row=>option(row.id,row.name,w)).join('')+'</select></label>'+
           '<label>'+placeName+'<select name="'+(optional?'destinationPlace':'placeId')+'" aria-label="'+placeName+'">'+
-          placeOptions(w,p)+'</select></label></div>'
+          (moving(screen)&&!optional?sourcePlaceOptions(w,p):placeOptions(w,p))+'</select></label></div>'
       }
       function documentForm() {
         const receipt=screen==='receipt'
@@ -239,6 +258,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             '<button type="button" data-new-employee-inline>Создать сотрудника</button></div>':'')+
           locationFields('warehouseId',receipt||returning?'Место хранения':'Исходное место',model.warehouseId,model.placeId,
             receipt||returning?'Склад':'Склад-источник',false,returning&&model.kind==='loan_writeoff')+
+          (moving(screen)?'<p class="place-meta">Фильтры поиска. Источник выбирается для каждой позиции.</p>':'')+
           (screen==='transfer'?locationFields('destinationWarehouse','Место назначения',model.destinationWarehouse,model.destinationPlace,'Склад назначения',true):'')+
           ((expense||returning)?'<label data-writeoff-fields'+(['writeoff','loan_writeoff'].includes(model.kind)?'':' hidden')+
             '>Причина списания<select name="cause" aria-label="Причина списания">'+option('','Выберите причину',model.expenseDetails.cause)+
@@ -282,7 +302,8 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         const loan=loans.find(row=>row.id===line.loanId)
         return '<fieldset class="stock-line" data-line="'+h(line.id)+'"><legend>'+h(item?.name||'Карточка недоступна')+'</legend>'+
           '<p class="place-meta">'+h(accounting[item?.details.accounting]||'')+' · '+h(item?.details.unit||'')+'</p>'+
-          (line.originalSource&&model.importedSource&&samePlace(coordinates(model.warehouseId,model.placeId),model.importedSource)&&
+          (moving(screen)?'<p class="place-meta" data-line-source>Источник: '+h(sourceLabel(line.from))+'</p>':'')+
+          (!moving(screen)&&line.originalSource&&model.importedSource&&samePlace(coordinates(model.warehouseId,model.placeId),model.importedSource)&&
             !samePlace(line.originalSource,model.importedSource)?'<p class="place-meta">Место из документа: '+
             h(available.find(w=>w.id===line.originalSource.warehouseId)?.name||'Склад')+' / '+h(path(places,line.originalSource.placeId))+'</p>':'')+
           (individual?'<p>Количество: '+h(quantityIssue(line,item?.details.accounting)?line.quantity:stockQuantity(line.quantity,item?.details.unit))+'</p>':input('Количество','quantity',line.quantity,'inputmode="decimal"'))+
@@ -735,7 +756,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         }
       }
       const origin=()=>coordinates(model.warehouseId,model.placeId)
-      const sourceFor=line=>line.originalSource&&model.importedSource&&samePlace(origin(),model.importedSource)?
+      const sourceFor=line=>moving(screen)?line.from:line.originalSource&&model.importedSource&&samePlace(origin(),model.importedSource)?
         line.originalSource:origin()
       const targetFor=line=>{
         const target=coordinates(model.destinationWarehouse,model.destinationPlace)
@@ -743,10 +764,19 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           line.destinationPlace===line.importedDestination) return line.originalTarget
         return line.destinationPlace?coordinates(target.warehouseId,line.destinationPlace==='none'?null:line.destinationPlace):target
       }
-      let indexedSnapshot, instanceIndex
+      let indexedSnapshot, instanceIndex, activeSources=[], sourceTotals=new Map(), matchLimit=12
       function search() {
         if(indexedSnapshot!==snapshot) {
           indexedSnapshot=snapshot
+          if(moving(screen)) {
+            const warehousesById=new Set(available.map(w=>w.id))
+            const usablePlaces=new Set([...places.values()].filter(row=>warehousesById.has(row.warehouseId)&&
+              ancestry(places,row.id).valid&&ancestry(places,row.id).nodes.every(parent=>!parent.archived)).map(row=>row.id))
+            activeSources=outgoingStock(snapshot).filter(entry=>warehousesById.has(entry.from.warehouseId)&&
+              (!entry.from.placeId||usablePlaces.has(entry.from.placeId)&&places.get(entry.from.placeId).warehouseId===entry.from.warehouseId))
+            sourceTotals=new Map()
+            for(const entry of activeSources) sourceTotals.set(entry.itemId,(sourceTotals.get(entry.itemId)||0n)+entry.quantity)
+          }
           instanceIndex=new Map((snapshot.confirmed?.instances||[]).map(row=>[row.id,row]))
           for(const op of snapshot.operations) if(op.status==='pending') {
             for(const line of op.command.lines||[]) if(line.instance&&!instanceIndex.has(line.instanceId)) {
@@ -759,7 +789,9 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         const candidates=screen==='return'?loans.filter(loan=>loan.employee_id===model.employeeId&&(loan.projected>0n||query&&loan.instance_id))
           .map(loan=>({itemId:loan.item_id,instanceId:loan.instance_id,loan,
             unavailable:loan.projected<=0n?'По выдаче ничего не осталось.':''})):
-          leaving?outgoingStock(snapshot,origin()):selectable.map(item=>({itemId:item.id}))
+          leaving?activeSources.filter(entry=>
+            (!model.warehouseId||entry.from.warehouseId===model.warehouseId)&&
+            (!model.placeId||entry.from.placeId===(model.placeId==='none'?null:model.placeId))):selectable.map(item=>({itemId:item.id}))
         if(leaving && query) {
           const availableInstances=new Set(candidates.map(entry=>entry.instanceId))
           for(const row of snapshot.confirmed?.instances||[]) if(!availableInstances.has(row.id)) {
@@ -774,15 +806,19 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             .some(v=>String(v||'').toLocaleLowerCase('ru').includes(query))
         })
         const selected=instanceCounts(model.lines)
-        form.querySelector('[data-stock-matches]').innerHTML=query||leaving||screen==='return'?listing.slice(0,12).map(entry=>{
-          const label=items.get(entry.itemId).name
+        form.querySelector('[data-stock-matches]').innerHTML=query||leaving||screen==='return'?listing.slice(0,matchLimit).map(entry=>{
+          const item=items.get(entry.itemId), label=item.name
+          const amount=qty=>stockQuantity(qty,item.details.unit)
           const info=instanceIndex.get(entry.instanceId)
           const reason=selected.has(entry.instanceId)?'Уже в документе':entry.unavailable
           return '<button type="button"'+(reason?' disabled':'')+' data-add-item="'+h(entry.itemId)+'" data-instance="'+h(entry.instanceId)+
-            '" data-add-loan="'+h(entry.loan?.id)+'">'+h(label)+(info?' · '+h(inventoryLabel(info.inventory_no)):'')+
+            '" data-add-loan="'+h(entry.loan?.id)+'" data-source-warehouse="'+h(entry.from?.warehouseId)+
+            '" data-source-place="'+h(entry.from?.placeId)+'">'+h(label)+(info?' · '+h(inventoryLabel(info.inventory_no)):'')+
+            (entry.from?' · '+h(sourceLabel(entry.from))+' · '+h(amount(entry.quantity))+
+              ' · Всего на доступных складах: '+h(amount(sourceTotals.get(entry.itemId))):'')+
             (entry.loan?' · Выдача '+h(entry.loan.document?.number?'№ '+entry.loan.document.number:'от '+stockDate(entry.loan.document?.document_date))+
               ' · '+displayDecimal(entry.loan.projected,quantityScale):'')+(reason?' · '+reason:'')+'</button>'
-        }).join('')||'<p>Доступное имущество не найдено.</p>':''
+        }).join('')+(listing.length>matchLimit?'<button type="button" data-more-matches>Показать ещё</button>':'')||'<p>Доступное имущество не найдено.</p>':''
       }
       function lineIssues(lines) {
         const counts=instanceCounts(lines)
@@ -824,7 +860,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
 
       function commandFor(post) {
         const leaving=moving(screen), returning=screen==='return', issue=screen==='issue'
-        const from=origin()
+        const from=leaving?null:origin()
         const target=coordinates(model.destinationWarehouse,model.destinationPlace)
         const lines=model.lines.map(({detailsOpen,...line})=>{
           const result={id:line.id,itemId:line.itemId,quantity:normalized(line.quantity)}
@@ -853,8 +889,8 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             throw Error('Выберите сотрудника.')
           }
           if(issue&&model.dueOn&&model.dueOn<model.date) throw Error('Срок возврата не может быть раньше даты выдачи.')
-          if(model.kind!=='loan_writeoff'&&!warehouse) throw Error('Выберите доступный склад.')
-          if(model.kind!=='loan_writeoff'&&model.placeId&&!optionsFor(model.warehouseId).some(p=>p.id===model.placeId)) throw Error('Выберите доступное исходное место.')
+          if(!leaving&&model.kind!=='loan_writeoff'&&!warehouse) throw Error('Выберите доступный склад.')
+          if(!leaving&&model.kind!=='loan_writeoff'&&model.placeId&&!optionsFor(model.warehouseId).some(p=>p.id===model.placeId)) throw Error('Выберите доступное исходное место.')
           if(!model.date||!lines.length) throw Error('Укажите дату и добавьте имущество.')
           if(['writeoff','loan_writeoff'].includes(model.kind)&&!model.expenseDetails.cause) throw Error('Укажите причину списания.')
           if(screen==='transfer'&&!available.some(row=>row.id===target.warehouseId)) throw Error('Выберите склад назначения.')
@@ -900,10 +936,12 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           if(model.loanPurpose) base.loanPurpose=model.loanPurpose
         }
         // Keep the editor coordinates for grouped documents and for draft-only fields.
-        return {...(!post?model:{}),...base,warehouseId:model.warehouseId,placeId:model.placeId,
+        return {...(!post?model:{}),...base,warehouseId:post&&leaving?lines[0].from.warehouseId:model.warehouseId,
+          placeId:post&&leaving?(lines[0].from.placeId||''):model.placeId,
+          ...(leaving?{sourceFilters:!post}:{}),
           ...(screen==='transfer'?{destinationWarehouse:model.destinationWarehouse,destinationPlace:model.destinationPlace}:{})}
       }
-      let saving=false, sourceLoad=Promise.resolve()
+      let saving=false
       function remember() {
         const edit=model, previous=receiptId, command=structuredClone(commandFor(false))
         return enqueueWrite(()=>stock.persistDraft(owner,command,model===edit?receiptId:previous)).then(id=>{
@@ -925,7 +963,6 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         if (saving) return
         saving=true;form.inert=true;button.disabled=true
         try {
-          await sourceLoad
           readForm()
           const command=commandFor(post)
           if(post) {
@@ -948,7 +985,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           readForm();total()
           form.querySelector('[data-document-date]').textContent=stockDate(model.date)
           form.querySelector('[data-stock-error]').textContent=''
-          if(event.target.hasAttribute('data-item-search')) search()
+          if(event.target.hasAttribute('data-item-search')) {matchLimit=12;search()}
           else autoSave()
         }
         form.onchange=event=>{
@@ -957,7 +994,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           readForm()
           if(name==='warehouseId') {
             model.placeId=''
-            form.elements.placeId.innerHTML=placeOptions(model.warehouseId,'')
+            form.elements.placeId.innerHTML=moving(screen)?sourcePlaceOptions(model.warehouseId,''):placeOptions(model.warehouseId,'')
           }
           if(name==='destinationWarehouse') {
             model.destinationPlace=''
@@ -977,20 +1014,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             }
           }
           autoSave()
-          if(moving(screen)&&['warehouseId','placeId'].includes(name)) {
-            const source=origin()
-            const load=stock.snapshot(owner,{view:'operation',source,lines:model.lines})
-            form.querySelector('[data-stock-matches]').replaceChildren()
-            sourceLoad=load.then(updated=>{
-              if(turn!==generation||!samePlace(source,origin())) return
-              snapshot=updated
-              search();total()
-            })
-            void sourceLoad.catch(error=>{
-              if(form.isConnected) form.querySelector('[data-stock-error]').textContent=error.message
-            })
-            return
-          }
+          if(['warehouseId','placeId'].includes(name)) matchLimit=12
           search();total()
         }
         form.onsubmit=event=>{event.preventDefault();void save(true,event.submitter||form.querySelector('[type=submit]'))}
@@ -1262,6 +1286,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             if(form.isConnected) form.querySelector('[data-stock-error]').textContent=error.message
           } finally { saving=false;form.inert=false }
         }
+        if(button.hasAttribute('data-more-matches')) {matchLimit+=12;search();return}
         if(button.dataset.addItem||button.dataset.cloneLine||button.dataset.removeLine) {
           readForm()
           if(button.dataset.removeLine) model.lines=model.lines.filter(line=>line.id!==button.dataset.removeLine)
@@ -1269,7 +1294,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             const source=model.lines.find(line=>line.id===button.dataset.cloneLine)
             const item=items.get(button.dataset.addItem||source?.itemId)
             if(screen==='return') addLoan(button.dataset.addLoan)
-            else if(item&&moving(screen)) addOutgoing(item.id,button.dataset.instance)
+            else if(item&&moving(screen)) addOutgoing(item.id,button.dataset.instance,coordinates(button.dataset.sourceWarehouse,button.dataset.sourcePlace))
             else if(item&&model.lines.length<100) {
               const individual=item.details.accounting==='individual'
               model.lines.push({id:crypto.randomUUID(),itemId:item.id,quantity:'1',unitCost:source?.unitCost||'',
@@ -1280,6 +1305,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           form.querySelector('[data-receipt-lines]').innerHTML=model.lines.map(lineForm).join('')
           form.querySelector('[data-item-search]').value=''
           model.initialSearch=''
+          matchLimit=12
           search();total();autoSave()
         }
       }
