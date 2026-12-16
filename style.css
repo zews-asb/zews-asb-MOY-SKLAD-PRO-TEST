@@ -351,4 +351,13 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 .stock-expense-form [data-expense-source-picker] .receipt-stock-location { grid-template-columns:minmax(0,1fr) auto auto; min-height:44px; }
 .stock-expense-form .receipt-stock-location:disabled .receipt-location-qty { color:var(--muted); }
 
+/* Shared step editor for movement, custody and return. */
+.stock-expense-form [data-move-destination] { display:grid; gap:.3rem; min-width:0; }
+.stock-expense-form [data-move-destination][hidden] { display:none; }
+.stock-expense-form [data-move-picker] { min-width:0; }
+.stock-expense-form [data-move-picker] .receipt-stock-location { color:var(--text); }
+.stock-expense-form [data-move-picker] .receipt-stock-info { min-width:0; }
+.stock-expense-form [data-expense-source-picker] { min-width:0; }
+.stock-expense-form .receipt-line-editor [data-line-error]:not([hidden]) { margin-block:.15rem; }
+
 .test-build-label{background:#ff8200;color:#231600;text-align:center;padding:calc(.25rem + env(safe-area-inset-top)) .5rem .25rem;font-weight:800;letter-spacing:.1em}
