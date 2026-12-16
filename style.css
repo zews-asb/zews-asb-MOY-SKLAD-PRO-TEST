@@ -328,4 +328,16 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 }
 .receipt-reopen-note { margin:0; color:var(--accent); font-size:.85rem; }
 
+/* Expense uses the accepted receipt step editor; filter and kind remain explicit. */
+.stock-expense-form .expense-filters,.stock-expense-form .expense-settings { margin:.12rem 0; font-size:.85rem; }
+.stock-expense-form .expense-filters summary,.stock-expense-form .expense-settings summary { padding:.28rem 0; min-height:32px; box-sizing:border-box; }
+.stock-expense-form .expense-filters .stock-location { margin-top:.25rem; }
+.stock-expense-form .expense-browse,.stock-expense-form [data-close-expense-browse] { color:var(--accent); min-height:44px; font-size:.85rem; }
+.stock-expense-form[data-receipt-searching] .expense-settings { display:none; }
+.stock-expense-form .receipt-line-editor [data-line-balance] { font-size:.9rem; font-weight:650; color:var(--accent); }
+.stock-expense-form .receipt-line-editor [name=quantity] { max-width:15rem; }
+.stock-expense-form [data-invalid] [data-line-balance] { color:var(--muted); }
+.stock-expense-form [data-expense-source-picker] .receipt-stock-location { grid-template-columns:minmax(0,1fr) auto auto; min-height:44px; }
+.stock-expense-form .receipt-stock-location:disabled .receipt-location-qty { color:var(--muted); }
+
 .test-build-label{background:#ff8200;color:#231600;text-align:center;padding:calc(.25rem + env(safe-area-inset-top)) .5rem .25rem;font-weight:800;letter-spacing:.1em}

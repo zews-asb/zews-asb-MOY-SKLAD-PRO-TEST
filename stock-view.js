@@ -123,7 +123,9 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
       const optionsFor=warehouse=>[...places.values()].filter(row=>row.warehouseId===warehouse&&
         ancestry(places,row.id).valid && ancestry(places,row.id).nodes.every(parent=>!parent.archived))
       const receiptLocations=screen==='receipt'?stockLocations(snapshot):new Map()
-      const projectedItems=new Set(screen==='receipt'?snapshot.operations.filter(op=>
+      const stepEditor=()=>screen==='receipt'||screen==='expense'
+      const activeLineKey=()=>screen==='expense'?'activeExpenseLine':'activeReceiptLine'
+      const projectedItems=new Set(stepEditor()?snapshot.operations.filter(op=>
         op.command.type==='document'&&projecting(op,snapshot.confirmed?.cursor))
         .flatMap(op=>op.command.lines.map(line=>line.itemId)):[])
       const employees=employeeRecords(snapshot)
@@ -175,6 +177,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           for(const line of model.lines) line.from=coordinates(
             (line.from||line.originalSource)?.warehouseId||model.warehouseId,
             (line.from||line.originalSource)?(line.from||line.originalSource).placeId:model.placeId)
+          if(screen==='expense'&&!model.lines.some(line=>line.id===model.activeExpenseLine)) model.activeExpenseLine=null
           if(!model.sourceFilters) {
             model.placeId=model.warehouseId?model.placeId||'none':''
             model.sourceFilters=true
@@ -225,6 +228,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           model.activeReceiptLine=line.id;model.initialSearch=''
         } else if (quick && options.itemId && model.warehouseId && (!options.individual||options.instanceId)) {
           addOutgoing(options.itemId,options.instanceId,coordinates(options.warehouseId,options.placeId))
+          if(screen==='expense'&&model.lines.length) {model.activeExpenseLine=model.lines[0].id;model.initialSearch=''}
         }
       }
       function placeOptions(warehouse,selected) {
@@ -260,6 +264,35 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
               '<span class="receipt-location-name"><span class="receipt-warehouse-name">'+h(warehouses.find(w=>w.id===row.from.warehouseId)?.name||'Склад недоступен')+'</span>'+
               '<span class="receipt-location-path">'+h(path(places,row.from.placeId))+(usable?'':' · недоступно')+'</span></span><span class="receipt-location-qty">'+amount(row.quantity)+'</span><span aria-hidden="true" class="receipt-chevron">›</span></button>'
           }).join('')+'</div>'
+      }
+      function expenseSameLine(itemId,instanceId,from,except) {
+        return model.lines.find(line=>line.id!==except&&(instanceId?line.instanceId===instanceId:
+          !line.instanceId&&line.itemId===itemId&&samePlace(line.from,from)))
+      }
+      const expenseSourcesByItem=new Map()
+      if(screen==='expense') for(const row of outgoingStock(snapshot)) {
+        if(!validReceiptDestination(row.from)) continue
+        if(!expenseSourcesByItem.has(row.itemId)) expenseSourcesByItem.set(row.itemId,[])
+        expenseSourcesByItem.get(row.itemId).push(row)
+      }
+      function expenseAvailableSources(itemId) {return expenseSourcesByItem.get(itemId)||[]}
+      function expenseSourceRow(entry,changingLine=null) {
+        const item=items.get(entry.itemId),info=instanceInfo(entry.instanceId)
+        const existing=expenseSameLine(entry.itemId,entry.instanceId,entry.from,changingLine?.id)
+        const disabled=entry.unavailable||Boolean(changingLine&&existing)
+        const caption=entry.from?warehouses.find(w=>w.id===entry.from.warehouseId)?.name||'Склад недоступен':'Нет в доступном остатке'
+        return '<button type="button" class="receipt-stock-location" '+(changingLine?'data-change-expense-source="'+h(changingLine.id)+'"':'data-add-item="'+h(entry.itemId)+'"')+
+          ' data-instance="'+h(entry.instanceId)+'" data-source-warehouse="'+h(entry.from?.warehouseId)+'" data-source-place="'+h(entry.from?.placeId)+'"'+(disabled?' disabled':'')+'>'+
+          '<span class="receipt-location-name"><span class="receipt-warehouse-name">'+h(caption)+'</span>'+
+          '<span class="receipt-location-path">'+h(entry.from?path(places,entry.from.placeId):entry.unavailable)+(info?' · № '+h(inventoryLabel(info.inventory_no)):'')+
+          (existing?' · В документе: '+h(existing.quantity):'')+'</span></span><span class="receipt-location-qty">'+
+          (entry.from?h(stockQuantity(entry.quantity,item?.details.unit||'')):'')+'</span><span aria-hidden="true" class="receipt-chevron">›</span></button>'
+      }
+      function expenseSourceFields(line) {
+        const choices=!line.instanceId?expenseAvailableSources(line.itemId).filter(entry=>!entry.instanceId&&!samePlace(entry.from,line.from)):[]
+        return '<div class="receipt-target-row"><p class="receipt-target" data-line-source>Источник: '+h(sourceLabel(line.from))+'</p>'+
+          (choices.length?'<button type="button" class="receipt-change-place" data-toggle-expense-source="'+h(line.id)+'" aria-expanded="false">Изменить</button>':'')+'</div>'+
+          (choices.length?'<div class="receipt-stock-info" data-expense-source-picker hidden>'+choices.map(entry=>expenseSourceRow(entry,line)).join('')+'</div>':'')
       }
       function receiptDestinationFields(line) {
         const dest=line.to||coordinates('',''), w=dest.warehouseId,p=dest.placeId||''
@@ -301,11 +334,13 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
       function documentForm() {
         const receipt=screen==='receipt'
         const expense=screen==='expense'
+        const stepped=receipt||expense
         const issue=screen==='issue', returning=screen==='return'
         const docStatus=queue.find(op=>op.id===receiptId)?.status==='conflict'?'Требуется проверка':'Черновик'
-        const caption=titleFor(model.kind)
+        const caption=expense?'Расход':titleFor(model.kind)
         const details='<details class="stock-extra"'+(model.detailsOpen||model.objectName||model.workObjectId?' open':'')+'><summary>Дополнительные сведения</summary>'+
-          (receipt?input('Дата','date',model.date,'type="date"')+input('Поставщик','supplier',model.receiptDetails.supplier,'maxlength="200"')+
+          (stepped?input('Дата','date',model.date,'type="date"'):'')+
+          (receipt?input('Поставщик','supplier',model.receiptDetails.supplier,'maxlength="200"')+
             input('Накладная','invoice',model.receiptDetails.invoice,'maxlength="200"')+
             input('Чек','check',model.receiptDetails.check,'maxlength="200"'):'')+
           (issue?input('Планируемый возврат','dueOn',model.dueOn,'type="date"')+
@@ -317,15 +352,19 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           input('Новый объект','objectName',model.objectName,'maxlength="120"')+
           '<button type="button" data-new-object>Создать объект</button></div>'+
           '<label>'+(returning?'Примечание о повреждениях':'Примечание')+'<textarea name="note" maxlength="2000">'+h(model.note)+'</textarea></label></details>'
-        const search=(receipt?'<div data-receipt-search>':'')+'<label>Поиск имущества<input type="search" data-item-search value="'+h(model.initialSearch||'')+
-            '" placeholder="Название, модель или артикул"'+(receipt?' autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"':'')+'></label>'+
-          '<div class="stock-matches" data-stock-matches></div>'+(receipt?'</div>':'')
-        return '<form class="stock-form stock-document'+(receipt?' stock-receipt-form':'')+'" data-receipt autocomplete="off">'+
+        const expenseFilters=expense?'<details class="expense-filters" data-expense-filters'+(model.expenseFiltersOpen?' open':'')+'><summary data-expense-filter-caption></summary>'+
+          locationFields('warehouseId','Исходное место',model.warehouseId,model.placeId,'Склад-источник')+'</details>':''
+        const expenseSettings=expense?'<details class="expense-settings" data-expense-settings'+(model.expenseSettingsOpen||model.kind==='writeoff'&&!model.expenseDetails.cause?' open':'')+'><summary data-expense-kind-caption>'+h(expenseKinds[model.kind])+'</summary>'+
+          '<label>Вид расхода<select name="kind" aria-label="Вид расхода">'+Object.entries(expenseKinds).map(([id,label])=>option(id,label,model.kind)).join('')+'</select></label>'+
+          '<label data-writeoff-fields'+(model.kind==='writeoff'?'':' hidden')+'>Причина списания<select name="cause" aria-label="Причина списания">'+option('','Выберите причину',model.expenseDetails.cause)+
+            Object.entries(writeoffCauses).map(([id,label])=>option(id,label,model.expenseDetails.cause)).join('')+'</select></label></details>':''
+        const search=(stepped?'<div data-receipt-search>':'')+'<label>Поиск имущества<input type="search" data-item-search value="'+h(model.initialSearch||'')+
+            '" placeholder="Название, модель или артикул"'+(stepped?' autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"':'')+'></label>'+expenseFilters+
+          '<div class="stock-matches" data-stock-matches></div>'+(stepped?'</div>':'')
+        return '<form class="stock-form stock-document'+(stepped?' stock-receipt-form':'')+(expense?' stock-expense-form':'')+'" data-receipt autocomplete="off">'+
           '<div class="stock-document-body"><div class="stock-document-head"><h2 data-document-heading>'+caption+'</h2>'+
           '<p class="place-meta">'+docStatus+' · <time data-document-date>'+h(stockDate(model.date))+'</time></p></div>'+
-          (receipt?search:input('Дата','date',model.date,'type="date"'))+
-          (expense?'<label>Вид расхода<select name="kind" aria-label="Вид расхода">'+Object.entries(expenseKinds)
-            .map(([id,label])=>option(id,label,model.kind)).join('')+'</select></label>':'')+
+          (stepped?search:input('Дата','date',model.date,'type="date"'))+
           (returning?'<label>Операция с выдачей<select name="kind" aria-label="Операция с выдачей">'+
             option('return','Возврат',model.kind)+option('loan_writeoff','Списание на руках',model.kind)+'</select></label>':'')+
           ((issue||returning)?'<label>Сотрудник<select name="employeeId" aria-label="Сотрудник">'+option('','Выберите сотрудника',model.employeeId)+
@@ -333,16 +372,16 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           (issue?'<div data-inline-employee'+(model.employeeId?' hidden':'')+'>'+
             input('Имя нового сотрудника','newEmployee',model.newEmployee,'maxlength="120"')+
             '<button type="button" data-new-employee-inline>Создать сотрудника</button></div>':'')+
-          (receipt?'':locationFields('warehouseId',returning?'Место хранения':'Исходное место',model.warehouseId,model.placeId,
+          (stepped?'':locationFields('warehouseId',returning?'Место хранения':'Исходное место',model.warehouseId,model.placeId,
             returning?'Склад':'Склад-источник',false,returning&&model.kind==='loan_writeoff'))+
-          (moving(screen)?'<p class="place-meta">Фильтры поиска. Источник выбирается для каждой позиции.</p>':'')+
+          (moving(screen)&&!expense?'<p class="place-meta">Фильтры поиска. Источник выбирается для каждой позиции.</p>':'')+
           (screen==='transfer'?locationFields('destinationWarehouse','Место назначения',model.destinationWarehouse,model.destinationPlace,'Склад назначения',true):'')+
-          ((expense||returning)?'<label data-writeoff-fields'+(['writeoff','loan_writeoff'].includes(model.kind)?'':' hidden')+
+          (returning?'<label data-writeoff-fields'+(['writeoff','loan_writeoff'].includes(model.kind)?'':' hidden')+
             '>Причина списания<select name="cause" aria-label="Причина списания">'+option('','Выберите причину',model.expenseDetails.cause)+
             Object.entries(writeoffCauses).map(([id,label])=>option(id,label,model.expenseDetails.cause)).join('')+'</select></label>':'')+
-          (receipt?'':details+search)+
-          (receipt?'<p class="receipt-list-heading" data-receipt-lines-heading></p>':'')+
-          '<div data-receipt-lines>'+model.lines.map(lineForm).join('')+'</div>'+(receipt?details:'')+
+          (stepped?'':details+search)+
+          (stepped?'<p class="receipt-list-heading" data-receipt-lines-heading></p>':'')+
+          '<div data-receipt-lines>'+model.lines.map(lineForm).join('')+'</div>'+expenseSettings+(stepped?details:'')+
           (model.correctionReverseId?'<p class="place-meta">Исправление проводится вместе с отменой исходного документа.</p>':'')+'</div>'+
           '<div class="stock-document-footer">'+(receipt?'<p class="receipt-target" data-receipt-target></p>':'')+'<p data-receipt-total></p><p role="status" data-draft-status>'+
           (receiptId?'Черновик сохранён на устройстве.':'Черновик ещё не сохранён.')+'</p><p role="alert" data-stock-error></p>'+
@@ -361,23 +400,24 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         const data=line.instance||{}
         const lockedNumber=model.correctionReverseId&&snapshot.confirmed?.instances.some(row=>row.id===line.instanceId)
         const receipt=screen==='receipt'
+        const expense=screen==='expense', stepped=receipt||expense
         const isOutgoing=!receipt, instance=isOutgoing&&line.instanceId?instanceInfo(line.instanceId):null
         const hasCondition=['issue','return'].includes(screen)&&line.instanceId
         const loan=loans.find(row=>row.id===line.loanId)
-        return '<fieldset class="stock-line'+(receipt?' receipt-line':'')+'" data-line="'+h(line.id)+'">'+
-          (receipt?'<button type="button" class="receipt-summary" data-edit-receipt-line="'+h(line.id)+'"><span class="receipt-summary-name">'+h(receiptItemLabel(item))+'</span>'+
+        return '<fieldset class="stock-line'+(stepped?' receipt-line':'')+'" data-line="'+h(line.id)+'">'+
+          (stepped?'<button type="button" class="receipt-summary" data-edit-receipt-line="'+h(line.id)+'"><span class="receipt-summary-name">'+h(receiptItemLabel(item))+'</span>'+
             '<span class="receipt-summary-place" data-summary-place></span><span class="receipt-summary-amount" data-summary-amount></span><span aria-hidden="true" class="receipt-chevron">›</span></button>'+
             '<div class="receipt-line-editor" data-receipt-editor><div class="receipt-editor-heading"><span>'+h(receiptItemLabel(item))+'</span>'+
             '<button type="button" class="receipt-delete-line" data-remove-line="'+h(line.id)+'" aria-label="Удалить позицию" title="Удалить позицию">×</button></div>'+
-            '<p class="receipt-reopen-note" data-receipt-reopen hidden>Позиция уже в документе. Измените количество или добавьте отдельную партию.</p>':
+            '<p class="receipt-reopen-note" data-receipt-reopen hidden>Позиция уже в документе. Измените количество'+(receipt?' или добавьте отдельную партию':'')+'.</p>':
             '<legend>'+h(item?.name||'Карточка недоступна')+'</legend><p class="place-meta">'+h(accounting[item?.details.accounting]||'')+' · '+h(item?.details.unit||'')+'</p>')+
-          (moving(screen)?'<p class="place-meta" data-line-source>Источник: '+h(sourceLabel(line.from))+'</p>':'')+
+          (expense?expenseSourceFields(line):moving(screen)?'<p class="place-meta" data-line-source>Источник: '+h(sourceLabel(line.from))+'</p>':'')+
           (screen==='receipt'?receiptDestinationFields(line):'')+
           (screen!=='receipt'&&!moving(screen)&&line.originalSource&&model.importedSource&&samePlace(coordinates(model.warehouseId,model.placeId),model.importedSource)&&
             !samePlace(line.originalSource,model.importedSource)?'<p class="place-meta">Место из документа: '+
             h(available.find(w=>w.id===line.originalSource.warehouseId)?.name||'Склад')+' / '+h(path(places,line.originalSource.placeId))+'</p>':'')+
           (isOutgoing?'':'<div class="receipt-quantity-fields">')+
-          (individual?'<p>Количество: '+h(quantityIssue(line,item?.details.accounting)?line.quantity:stockQuantity(line.quantity,item?.details.unit))+'</p>':input(receipt?'Количество, '+(item?.details.unit||''): 'Количество','quantity',line.quantity,'inputmode="decimal"'+(receipt?' autocomplete="off"':'') ))+
+          (individual?'<p>Количество: '+h(quantityIssue(line,item?.details.accounting)?line.quantity:stockQuantity(line.quantity,item?.details.unit))+'</p>':input(stepped?'Количество, '+(item?.details.unit||''): 'Количество','quantity',line.quantity,'inputmode="decimal"'+(stepped?' autocomplete="off"':'') ))+
           (isOutgoing?'':input(individual?'Стоимость экземпляра':'Цена за единицу','unitCost',line.unitCost,'inputmode="decimal" autocomplete="off" placeholder="Не указана"')+'</div>')+
           (instance?'<p>Инвентарный № '+h(inventoryLabel(instance.inventory_no))+'</p>':'')+
           '<p class="stock-line-error" data-line-error hidden></p>'+
@@ -400,6 +440,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             '<div class="receipt-duplicate" data-receipt-duplicate hidden><p>Этот материал уже есть в документе для выбранного места.</p><button type="button" data-allow-receipt-party="'+h(line.id)+'">Оформить отдельной партией</button></div>'+
             (!individual?'<button class="receipt-separate-party" type="button" data-new-receipt-party="'+h(line.id)+'" hidden>+ Отдельная партия с другой ценой</button>':'')+
             '<button type="button" class="primary receipt-done" data-receipt-done="'+h(line.id)+'">Готово · добавить ещё</button></div>':
+            expense?'<button type="button" class="primary receipt-done" data-receipt-done="'+h(line.id)+'">Готово · добавить ещё</button></div>':
             '<button type="button" data-remove-line="'+h(line.id)+'">Удалить позицию</button>')+'</fieldset>'
       }
       function instanceCard(instance,locationLabel,full=false) {
@@ -721,7 +762,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         if (previous) openDocument(previous)
         else newDocument()
       }
-      section.innerHTML='<div class="stock-screen'+(editing(screen)?' stock-editor-screen':'')+(screen==='receipt'?' stock-receipt-screen':'')+'"><h1>'+(screen==='passport'?'Электронный паспорт':screen==='balances'?'Остатки':'Складской учёт')+'</h1>'+(screen==='passport'?'':tabs)+
+      section.innerHTML='<div class="stock-screen'+(editing(screen)?' stock-editor-screen':'')+(stepEditor()?' stock-receipt-screen':'')+'"><h1>'+(screen==='passport'?'Электронный паспорт':screen==='balances'?'Остатки':'Складской учёт')+'</h1>'+(screen==='passport'?'':tabs)+
         '<p class="place-status" role="status">'+(navigator.onLine?'':'Без интернета. ')+
         (pending?'Ожидают синхронизации: '+pending+'. ':'')+(conflicts?'Отклонены: '+conflicts+'. ':'')+h(cloud.stockStatus())+'</p>'+
         '<p role="status" data-operation-status>'+h(postMessage||message)+'</p>'+
@@ -814,6 +855,8 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         }
         if(screen==='return') model.expenseDetails=model.kind==='loan_writeoff'&&values.get('cause')?{cause:values.get('cause')}:{}
         if(screen==='expense') {
+          model.expenseFiltersOpen=form.querySelector('[data-expense-filters]').open
+          model.expenseSettingsOpen=form.querySelector('[data-expense-settings]').open
           model.expenseDetails={purpose:values.get('purpose'),recipient:values.get('recipient')}
           if(model.kind==='writeoff'&&values.get('cause')) model.expenseDetails.cause=values.get('cause')
         }
@@ -889,7 +932,36 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             .some(v=>String(v||'').toLocaleLowerCase('ru').includes(query))
         })
         const selected=instanceCounts(model.lines)
-        if(screen==='receipt') form.toggleAttribute('data-receipt-searching',Boolean(query&&!model.activeReceiptLine))
+        if(stepEditor()) form.toggleAttribute('data-receipt-searching',Boolean((query||screen==='expense'&&model.expenseBrowse)&&!model[activeLineKey()]))
+        if(screen==='expense') {
+          const caption=form.querySelector('[data-expense-filter-caption]')
+          caption.textContent='Фильтры · '+(model.warehouseId?warehouses.find(w=>w.id===model.warehouseId)?.name||'Склад':'Все склады')+
+            (model.placeId?' / '+(model.placeId==='none'?'Не размещено':path(places,model.placeId)):'')
+          const matches=form.querySelector('[data-stock-matches]')
+          if(model.activeExpenseLine) {matches.innerHTML='';return}
+          if(!query&&!model.expenseBrowse) {
+            matches.innerHTML='<button type="button" class="expense-browse" data-expense-browse>Показать доступное имущество</button>'
+            return
+          }
+          const grouped=new Map()
+          for(const row of listing) {
+            if(!grouped.has(row.itemId)) grouped.set(row.itemId,[])
+            grouped.get(row.itemId).push(row)
+          }
+          let remaining=matchLimit
+          matches.innerHTML=[...grouped].flatMap(([id,rows])=>{
+            if(remaining<=0) return []
+            const visible=rows.slice(0,remaining)
+            remaining-=visible.length
+            const item=items.get(id),sum=sourceTotals.get(id)||0n
+            return '<div class="receipt-result" data-expense-result><div class="receipt-result-title">'+h(receiptItemLabel(item))+'</div>'+
+              (item.details.manufacturer||item.details.article?'<span class="place-meta">'+h([item.details.manufacturer,item.details.article].filter(Boolean).join(' · '))+'</span>':'')+
+              '<div class="receipt-stock-info"><span class="receipt-stock-total">'+(projectedItems.has(id)?'Предварительно на доступных складах: ':'Всего на доступных складах: ')+h(stockQuantity(sum,item.details.unit))+'</span>'+
+              visible.map(row=>expenseSourceRow(row)).join('')+'</div></div>'
+          }).join('')+(listing.length>matchLimit?'<button type="button" data-more-matches>Показать ещё</button>':'')||'<p>Доступное имущество не найдено.</p>'
+          if(model.expenseBrowse&&!query) matches.insertAdjacentHTML('beforeend','<button type="button" data-close-expense-browse>Свернуть список</button>')
+          return
+        }
         form.querySelector('[data-stock-matches]').innerHTML=query||leaving||screen==='return'?listing.slice(0,matchLimit).map(entry=>{
           const item=items.get(entry.itemId), label=item.name
           const amount=qty=>stockQuantity(qty,item.details.unit)
@@ -919,6 +991,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           const error=counts.get(line.instanceId)>1?failureMessages.duplicate_document_instance:
             quantityIssue(line,items.get(line.itemId)?.details.accounting)||
             (screen==='receipt'&&!validReceiptDestination(line.to)?'Выберите доступный склад и место.':'')||
+            (screen==='expense'&&!validReceiptDestination(line.from)?'Источник недоступен. Выберите доступное место.':'')||
             (screen==='receipt'&&receiptDuplicate(line)?'Подтвердите отдельную партию или выберите другое место.':'')||
             (screen==='receipt'&&normalized(line.unitCost)&&!/^\d{1,14}(\.\d{1,12})?$/.test(normalized(line.unitCost))?'Проверьте цену.':'')||
             (balance?.after<0n?(line.instanceId?'Экземпляр недоступен в выбранном месте или выдаче.':
@@ -927,9 +1000,9 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         })
       }
       function syncReceiptMode() {
-        if(screen!=='receipt'||!form) return
-        const active=model.lines.find(line=>line.id===model.activeReceiptLine)
-        if(!active) model.activeReceiptLine=null
+        if(!stepEditor()||!form) return
+        const active=model.lines.find(line=>line.id===model[activeLineKey()])
+        if(!active) model[activeLineKey()]=null
         form.toggleAttribute('data-receipt-editing',Boolean(active))
         form.querySelector('[data-receipt-search]').hidden=Boolean(active)
         form.querySelector('.stock-extra').hidden=Boolean(active)
@@ -945,8 +1018,9 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         }
       }
       function showReceiptLine(id,notice=false) {
-        model.activeReceiptLine=id||null
+        model[activeLineKey()]=id||null
         model.receiptReopen=notice
+        if(screen==='expense') model.expenseBrowse=false
         if(form.contains(document.activeElement)) document.activeElement.blur()
         form.querySelector('[data-item-search]').value=''
         model.initialSearch=''
@@ -972,6 +1046,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           warning.textContent=error
           const label=block.querySelector('[data-line-balance]')
           if(label) label.textContent=balance?
+            screen==='expense'?(projectedItems.has(model.lines[index].itemId)?'Предварительно доступно: ':'Доступно: ')+stockQuantity(balance.before,items.get(model.lines[index].itemId)?.details.unit||'')+' · После расхода: '+stockQuantity(balance.after,items.get(model.lines[index].itemId)?.details.unit||''):
             'Доступно: '+displayDecimal(balance.before,quantityScale)+' · После: '+displayDecimal(balance.after,quantityScale):
             'Остаток проверяется сервером после обратной проводки.'
         })
@@ -1013,13 +1088,27 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           form.querySelector('[data-receipt-target]').textContent=targets.size?'Места поступления: '+[...targets].join('; '):''
           form.querySelector('.stock-post').disabled=!model.lines.length||issues.some(issue=>issue.error)||!model.date
         }
+        if(screen==='expense') {
+          form.querySelectorAll('[data-line]').forEach((block,index)=>{
+            const line=model.lines[index], item=items.get(line.itemId)
+            block.querySelector('[data-summary-place]').textContent=sourceLabel(line.from)+(line.instanceId?' · № '+inventoryLabel(instanceInfo(line.instanceId)?.inventory_no):'')
+            let amount=line.quantity||'—'
+            try {amount=stockQuantity(line.quantity,item?.details.unit||'')} catch {}
+            block.querySelector('[data-summary-amount]').textContent=amount+(issues[index].error?' · Требуется проверка':'')
+            block.querySelector('[data-receipt-reopen]').hidden=!(model.receiptReopen&&model.activeExpenseLine===line.id)
+            block.querySelector('[data-receipt-done]').disabled=Boolean(issues[index].error)
+          })
+          const missingCause=model.kind==='writeoff'&&!model.expenseDetails.cause
+          form.querySelector('[data-expense-kind-caption]').textContent='Вид расхода · '+expenseKinds[model.kind]+(missingCause?' · укажите причину':'')
+          form.querySelector('.stock-post').disabled=!model.lines.length||issues.some(issue=>issue.error)||!model.date||missingCause
+        }
         const movingItems=new Set(snapshot.operations.filter(op=>op.command.type==='document'&&projecting(op,snapshot.confirmed?.cursor))
           .flatMap(op=>op.command.lines.map(line=>line.itemId)))
         const estimate=documentValue(model.lines.map(line=>({...line,
           from:moving(screen)?sourceFor(line):null,to:screen==='transfer'?targetFor(line):null})),
           model.kind,snapshot.confirmed?.balances||[],movingItems,Boolean(model.correctionReverseId))
         form.querySelector('[data-receipt-total]').textContent=model.lines.length?
-          (screen==='receipt'?'Итого по документу ('+model.lines.length+' поз.): ':'Предварительная стоимость: ')+(estimate.hasKnown?rubles(estimate.value):'Не указана')+
+          (stepEditor()?'Итого по документу ('+model.lines.length+' поз.): ':'Предварительная стоимость: ')+(estimate.hasKnown?rubles(estimate.value):'Не указана')+
           (estimate.incomplete?' · оценка неполная':''):''
       }
 
@@ -1143,11 +1232,11 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         } catch(error) {
           if(post && form.isConnected) await remember().catch(()=>{})
           if(form.isConnected) form.querySelector('[data-stock-error]').textContent=failureMessages[error.message]||error.message
-        } finally { saving=false;form.inert=false;button.disabled=false;if(screen==='receipt'&&form.isConnected) total() }
+        } finally { saving=false;form.inert=false;button.disabled=false;if(stepEditor()&&form.isConnected) total() }
       }
       if(form) {
         form.oninput=event=>{
-          if(screen==='receipt'&&['receiptWarehouse','receiptPlace'].includes(event.target.name)) return
+          if(screen==='receipt'&&['receiptWarehouse','receiptPlace'].includes(event.target.name)||screen==='expense'&&['warehouseId','placeId','kind'].includes(event.target.name)) return
           readForm();total()
           form.querySelector('[data-document-date]').textContent=stockDate(model.date)
           form.querySelector('[data-stock-error]').textContent=''
@@ -1179,7 +1268,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           if(name==='employeeId'&&screen==='issue') form.querySelector('[data-inline-employee]').hidden=Boolean(model.employeeId)
           if(name==='workObjectId') form.querySelector('[data-inline-object]').hidden=Boolean(model.workObjectId)
           if(name==='kind') {
-            form.querySelector('[data-document-heading]').textContent=titleFor(model.kind)
+            form.querySelector('[data-document-heading]').textContent=screen==='expense'?'Расход':titleFor(model.kind)
             const writeoff=['writeoff','loan_writeoff'].includes(model.kind)
             form.querySelector('[data-writeoff-fields]').hidden=!writeoff
             if(screen==='return') {
@@ -1187,12 +1276,11 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
               form.querySelector('[type=submit]').textContent=writeoff?'Провести списание':'Провести возврат'
             }
           }
-          autoSave()
-          if(['warehouseId','placeId'].includes(name)) matchLimit=12
-          search();total()
+          if(['warehouseId','placeId'].includes(name)) {matchLimit=12;if(screen==='expense') model.expenseBrowse=true}
+          autoSave();search();total()
         }
         form.onkeydown=event=>{
-          if(screen==='receipt'&&event.key==='Enter'&&event.target.matches('input:not([type]),input[type=text],input[type=search],input[type=number]')) {
+          if(stepEditor()&&event.key==='Enter'&&event.target.matches('input:not([type]),input[type=text],input[type=search],input[type=number]')) {
             event.preventDefault()
             const price=event.target.name==='quantity'&&event.target.closest('[data-line]')?.querySelector('[name=unitCost]')
             if(price) price.focus()
@@ -1469,6 +1557,45 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           } finally { saving=false;form.inert=false }
         }
         if(button.hasAttribute('data-more-matches')) {matchLimit+=12;search();return}
+        if(screen==='expense'&&(button.hasAttribute('data-expense-browse')||button.hasAttribute('data-close-expense-browse'))) {
+          model.expenseBrowse=button.hasAttribute('data-expense-browse');matchLimit=12;search();return
+        }
+        if(screen==='expense'&&(button.dataset.toggleExpenseSource||button.dataset.changeExpenseSource)) {
+          readForm()
+          const line=model.lines.find(row=>row.id===(button.dataset.toggleExpenseSource||button.dataset.changeExpenseSource))
+          const block=button.closest('[data-line]')
+          if(!line||line.instanceId) return
+          if(button.dataset.toggleExpenseSource) {
+            const picker=block.querySelector('[data-expense-source-picker]')
+            picker.hidden=!picker.hidden
+            button.setAttribute('aria-expanded',String(!picker.hidden));button.textContent=picker.hidden?'Изменить':'Свернуть'
+            return
+          }
+          const from=coordinates(button.dataset.sourceWarehouse,button.dataset.sourcePlace)
+          if(!expenseAvailableSources(line.itemId).some(row=>!row.instanceId&&samePlace(row.from,from))||
+            expenseSameLine(line.itemId,null,from,line.id)) return
+          line.from=from
+          form.querySelector('[data-receipt-lines]').innerHTML=model.lines.map(lineForm).join('')
+          showReceiptLine(line.id);autoSave();return
+        }
+        if(screen==='expense'&&(button.dataset.addItem||button.dataset.removeLine)) {
+          readForm()
+          if(button.dataset.removeLine) {
+            model.lines=model.lines.filter(line=>line.id!==button.dataset.removeLine)
+            model.activeExpenseLine=null
+          } else {
+            const item=items.get(button.dataset.addItem), id=button.dataset.instance||null
+            const from=coordinates(button.dataset.sourceWarehouse,button.dataset.sourcePlace)
+            if(!item||!expenseAvailableSources(item.id).some(row=>(row.instanceId||null)===id&&samePlace(row.from,from))) return
+            const existing=expenseSameLine(item.id,id,from)
+            if(existing) {showReceiptLine(existing.id,true);autoSave();return}
+            if(model.lines.length>=100) return
+            const line={id:crypto.randomUUID(),itemId:item.id,quantity:'1',from,...(id?{instanceId:id}:{})}
+            model.lines.push(line);model.activeExpenseLine=line.id
+          }
+          form.querySelector('[data-receipt-lines]').innerHTML=model.lines.map(lineForm).join('')
+          showReceiptLine(model.activeExpenseLine);autoSave();return
+        }
         if(button.dataset.editReceiptLine||button.dataset.receiptDone||button.dataset.allowReceiptParty) {
           readForm()
           const line=model.lines.find(row=>row.id===(button.dataset.editReceiptLine||button.dataset.receiptDone||button.dataset.allowReceiptParty))
@@ -1476,7 +1603,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           if(button.dataset.allowReceiptParty) {line.receiptSeparate=true;total()}
           else if(button.dataset.receiptDone) {
             if(lineIssues(model.lines).find((_,index)=>model.lines[index].id===line.id)?.error) return
-            line.receiptCheckDuplicate=false
+            if(screen==='receipt') line.receiptCheckDuplicate=false
             showReceiptLine(null)
           } else showReceiptLine(line.id)
           autoSave();return
