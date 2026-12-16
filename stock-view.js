@@ -243,7 +243,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         const issue=screen==='issue', returning=screen==='return'
         const docStatus=queue.find(op=>op.id===receiptId)?.status==='conflict'?'Требуется проверка':'Черновик'
         const caption=titleFor(model.kind)
-        return '<form class="stock-form stock-document" data-receipt>'+
+        return '<form class="stock-form stock-document" data-receipt autocomplete="off">'+
           '<div class="stock-document-body"><div class="stock-document-head"><h2 data-document-heading>'+caption+'</h2>'+
           '<p class="place-meta">'+docStatus+' · <time data-document-date>'+h(stockDate(model.date))+'</time></p></div>'+
           input('Дата','date',model.date,'type="date"')+

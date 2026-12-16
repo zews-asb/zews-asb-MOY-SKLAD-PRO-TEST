@@ -201,6 +201,20 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 .stock-post { display:block; width:100%; margin-top:.3rem; }
 .stock-document [data-inline-object] button,.stock-document [data-inline-employee] button { color:var(--accent); min-height:44px; }
 .stock-document input,.stock-document select,.stock-document textarea { font-size:16px; }
+/* iPhone/compact touch screens: the page, not the shrinking document, scrolls.
+   Keep the footer in normal flow so the keyboard never squeezes the fields. */
+@media(max-width:650px), (pointer:coarse) and (hover:none) {
+  .stock-document { max-height:none; }
+  .stock-document-body { overflow:visible; min-height:0; flex:0 0 auto; }
+  .stock-document-footer { max-height:none; overflow:visible; }
+  .stock-document input,.stock-document textarea,.stock-document select {
+    scroll-margin-block:.75rem 5.5rem;
+  }
+  #root[data-stock-keyboard] > nav.bottom-nav { visibility:hidden; pointer-events:none; }
+  #root[data-stock-keyboard] .stock-document input,
+  #root[data-stock-keyboard] .stock-document textarea { scroll-margin-block:.75rem; }
+}
+
 
 .asset-passport,.asset-passport dl,.explorer-filters,.explorer-card,.tree-row { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 .asset-passport { display:block; }

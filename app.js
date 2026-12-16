@@ -27,6 +27,42 @@ const tabs={
   Ещё:'M5 11h2v2H5z M11 11h2v2h-2z M17 11h2v2h-2z'
 }
 const time = stockDate
+// Mobile document forms use one scrolling surface. Only hide the fixed navigation
+// while a stock editor text field really has a reduced visual viewport.
+export function bindStockViewport(root) {
+  const viewport=window.visualViewport
+  let fullHeight=0, previousWidth=0, frame=0
+  const update=()=>{
+    const height=viewport?.height||innerHeight, width=innerWidth
+    const layoutHeight=Math.max(innerHeight,document.documentElement.clientHeight)
+    const active=document.activeElement
+    const editing=Boolean(active&&root.contains(active)&&active.closest('.stock-document')&&
+      active.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=number]'))
+    if(width!==previousWidth||!editing) {
+      fullHeight=Math.max(layoutHeight,height)
+      previousWidth=width
+    } else fullHeight=Math.max(fullHeight,layoutHeight,height)
+    root.style.setProperty('--visible-height',height+'px')
+    root.toggleAttribute('data-stock-keyboard',editing&&(viewport?.scale||1)<=1.05&&fullHeight-height>=120)
+  }
+  const afterFocus=()=>{
+    cancelAnimationFrame(frame)
+    frame=requestAnimationFrame(update)
+  }
+  update()
+  viewport?.addEventListener('resize',update)
+  window.addEventListener('resize',update)
+  root.addEventListener('focusin',update)
+  root.addEventListener('focusout',afterFocus)
+  return ()=>{
+    cancelAnimationFrame(frame)
+    viewport?.removeEventListener('resize',update)
+    window.removeEventListener('resize',update)
+    root.removeEventListener('focusin',update)
+    root.removeEventListener('focusout',afterFocus)
+    root.removeAttribute('data-stock-keyboard')
+  }
+}
 export function mount(root,store,cloud,places,catalog,stock){
   let page='Главная', stamp=0, stopped=false, editor, placeView, placeWarehouse
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('sklad-change'):null
@@ -44,11 +80,7 @@ export function mount(root,store,cloud,places,catalog,stock){
   const topRoute=route=>Object.hasOwn(tabs,route)?route:['Учёт','Поиск'].includes(route)?'Остатки':route==='Очередь'?'Склады':'Ещё'
   if(Object.hasOwn(tabs,history.state?.skladTab)) page=history.state.skladTab==='Остатки'?'Учёт':history.state.skladTab
   history.replaceState({...history.state,skladEntry:entry,skladTab:topRoute(page)},'')
-  const documentViewport=window.visualViewport
-  const viewportHeight=()=>root.style.setProperty('--visible-height',(documentViewport?.height||innerHeight)+'px')
-  viewportHeight()
-  documentViewport?.addEventListener('resize',viewportHeight)
-  window.addEventListener('resize',viewportHeight)
+  const releaseViewport=bindStockViewport(root)
   let referencesOwner
   const references=new Map()
   const operationState=ops=>ops.map(op=>[op.id,op.status])
@@ -572,6 +604,5 @@ export function mount(root,store,cloud,places,catalog,stock){
   window.addEventListener('online',refresh);window.addEventListener('offline',refresh)
   refresh()
   return ()=>{stopped=true;releaseJournal?.();stockView.reset();catalogView.close();leavePlaces();cloud.events.removeEventListener('change',refresh);cloud.events.removeEventListener('progress',progress);channel?.close();window.removeEventListener('online',refresh);window.removeEventListener('offline',refresh);
-    window.removeEventListener('popstate',restore);window.removeEventListener('resize',viewportHeight)
-    documentViewport?.removeEventListener('resize',viewportHeight)}
+    window.removeEventListener('popstate',restore);releaseViewport()}
 }
