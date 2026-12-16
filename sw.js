@@ -1,7 +1,7 @@
 // The build replaces these literals with the cache revision and asset list.
 const prefix = 'sklad:' + self.registration.scope + ':'
-const cacheName = prefix + '0fd1f0e779945f04'
-const appVersion = '0.6.3-rc.3'
+const cacheName = prefix + '16fb6e4898e390fe'
+const appVersion = '0.6.3-rc.4'
 const assets = ["app.js","catalog-view.js","catalog.js","cloud.js","icon192.png","icon512.png","index.html","launch.js","manifest.webmanifest","offline-ready.js","places-view.js","places.js","start.js","stock-custody.js","stock-explorer.js","stock-format.js","stock-home.js","stock-journal.js","stock-operations.js","stock-replica.js","stock-view.js","stock.js","store.js","style.css","sync-center.js","version.js"].map(path => new URL(path, self.registration.scope).href)
 const entry = new URL('index.html', self.registration.scope).href
 const start = new URL('./', self.registration.scope)
