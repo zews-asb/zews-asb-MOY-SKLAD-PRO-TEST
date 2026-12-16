@@ -19,6 +19,21 @@ export function outgoingStock(snapshot,filter={}) {
       [{itemId,instanceId,quantity,from:coordinates(warehouseId,placeId)}]:[]
   })
 }
+// Group warehouse stock by catalogue item and physical destination, even for
+// individually tracked assets. Employee loans and zero quantities are excluded.
+export function stockLocations(snapshot) {
+  const items=new Map()
+  for(const entry of outgoingStock(snapshot)) {
+    if(!items.has(entry.itemId)) items.set(entry.itemId,new Map())
+    const locations=items.get(entry.itemId)
+    const key=JSON.stringify([entry.from.warehouseId,entry.from.placeId])
+    const row=locations.get(key)
+    if(row) row.quantity+=entry.quantity
+    else locations.set(key,{from:entry.from,quantity:entry.quantity})
+  }
+  return new Map([...items].map(([id,locations])=>[id,[...locations.values()]]))
+}
+
 export function lineRemainder(snapshot,origin,lines) {
   const available=new Map()
   return lines.map(line=>{

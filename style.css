@@ -246,4 +246,11 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 .journal-row .explorer-card { padding:0; }
 .directory-card .place-back { min-height:44px; padding-inline:0; text-align:left; }
 
+/* Receipt stock context: a compact, readable list without changing the chosen destination. */
+.receipt-stock-info { display:grid; gap:.2rem; min-width:0; max-width:100%; overflow-wrap:anywhere; font-size:.875rem; line-height:1.35; color:var(--muted); }
+.receipt-stock-total { color:var(--accent); font-weight:650; }
+.stock-matches button .receipt-stock-info { margin-top:.3rem; }
+.receipt-stock-location { display:block; }
+.receipt-target { margin:.2rem 0; color:var(--accent); font-size:.875rem; font-weight:650; overflow-wrap:anywhere; }
+
 .test-build-label{background:#ff8200;color:#231600;text-align:center;padding:calc(.25rem + env(safe-area-inset-top)) .5rem .25rem;font-weight:800;letter-spacing:.1em}

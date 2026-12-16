@@ -2,7 +2,7 @@ import { projecting } from './stock-replica.js'
 import { conditions as states, employeeRecords, loanRemainders, loanRows } from './stock-custody.js'
 import { ancestry } from './places.js'
 import { coordinates, documentNames, editing, editorScreen, expenseKinds, failureMessages,
-  addDocumentLine, documentValue, instanceCounts, quantityIssue, lineRemainder, moving, outgoingStock, samePlace, supplyDependencies, writeoffCauses } from './stock-operations.js'
+  addDocumentLine, documentValue, instanceCounts, quantityIssue, lineRemainder, moving, outgoingStock, samePlace, stockLocations, supplyDependencies, writeoffCauses } from './stock-operations.js'
 import { accounting } from './catalog.js'
 import { decimal, displayDecimal, moneyScale, quantityScale, stockRows, summary, stockDate, rubles, signedRubles, localDay, normalizeDecimal, stockQuantity, inventoryLabel, matchesTerms, searchTerms } from './stock-format.js'
 
@@ -109,7 +109,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
       const balanceScope={view:'balances',limit:balanceLimit+1,filters:{...filters},names:items}
       let snapshot=await stock.snapshot(owner,screen==='balances'?
         balanceScope:
-        editing(screen)?{view:'operation',allSources:moving(screen)||Boolean(currentModel&&moving(editorScreen(currentModel.kind))),source:{warehouseId:currentModel?.warehouseId||currentModel?.lines?.[0]?.from?.warehouseId||startOptions?.warehouseId||defaultWarehouse,
+        editing(screen)?{view:'operation',allSources:screen==='receipt'||moving(screen)||Boolean(currentModel&&moving(editorScreen(currentModel.kind))),source:{warehouseId:currentModel?.warehouseId||currentModel?.lines?.[0]?.from?.warehouseId||startOptions?.warehouseId||defaultWarehouse,
           placeId:currentModel?.placeId??currentModel?.lines?.[0]?.from?.placeId??startOptions?.placeId},lines:currentModel?.lines||[],draftKinds:!currentModel&&!startOptions?draftKinds:null}:
         screen==='passport'?{view:'item',item:passport.item}:{view:screen==='docs'?'docs':'refs'})
       const posted=screen==='docs'&&postedId?await stock.operation(owner,postedId):null
@@ -122,6 +122,10 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         ancestry(items,row.id).nodes.every(parent=>!parent.archived))
       const optionsFor=warehouse=>[...places.values()].filter(row=>row.warehouseId===warehouse&&
         ancestry(places,row.id).valid && ancestry(places,row.id).nodes.every(parent=>!parent.archived))
+      const receiptLocations=screen==='receipt'?stockLocations(snapshot):new Map()
+      const projectedItems=new Set(screen==='receipt'?snapshot.operations.filter(op=>
+        op.command.type==='document'&&projecting(op,snapshot.confirmed?.cursor))
+        .flatMap(op=>op.command.lines.map(line=>line.itemId)):[])
       const employees=employeeRecords(snapshot)
       const loans=loanRows(snapshot)
       const employeeList=[...employees.values()].filter(row=>!row.deleted)
@@ -225,6 +229,23 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
       function sourceLabel(location) {
         return (warehouses.find(w=>w.id===location?.warehouseId)?.name||'Склад недоступен')+' / '+path(places,location?.placeId)
       }
+      function receiptStockMarkup(itemId,compact=false) {
+        const unit=items.get(itemId)?.details.unit||''
+        const rows=(receiptLocations.get(itemId)||[]).slice().sort((a,b)=>
+          sourceLabel(a.from).localeCompare(sourceLabel(b.from),'ru'))
+        const total=rows.reduce((sum,row)=>sum+row.quantity,0n)
+        const amount=qty=>h(stockQuantity(qty,unit))
+        const leading=!snapshot.confirmed?'Подтверждённые остатки ещё не загружены':
+          projectedItems.has(itemId)?'На складах (предварительно): '+amount(total):
+          'На складах: '+amount(total)
+        return '<span class="receipt-stock-info" data-receipt-existing><span class="receipt-stock-total">'+leading+'</span>'+
+          rows.slice(0,compact?3:rows.length).map(row=>{
+            const usable=available.some(w=>w.id===row.from.warehouseId)&&
+              (!row.from.placeId||optionsFor(row.from.warehouseId).some(p=>p.id===row.from.placeId))
+            return '<span class="receipt-stock-location">'+h(sourceLabel(row.from))+' — '+amount(row.quantity)+
+              (usable?'':' · недоступно для прихода')+'</span>'
+          }).join('')+(compact&&rows.length>3?'<span>Ещё мест: '+(rows.length-3)+' (после выбора)</span>':'')+'</span>'
+      }
       function linePlaceOptions(warehouse,selected) {
         return option('','Общее место назначения',selected)+option('none','Не размещено',selected)+
           optionsFor(warehouse).map(row=>option(row.id,path(places,row.id),selected)).join('')+
@@ -281,7 +302,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           '<div class="stock-matches" data-stock-matches></div>'+
           '<div data-receipt-lines>'+model.lines.map(lineForm).join('')+'</div>'+
           (model.correctionReverseId?'<p class="place-meta">Исправление проводится вместе с отменой исходного документа.</p>':'')+'</div>'+
-          '<div class="stock-document-footer"><p data-receipt-total></p><p role="status" data-draft-status>'+
+          '<div class="stock-document-footer">'+(receipt?'<p class="receipt-target" data-receipt-target></p>':'')+'<p data-receipt-total></p><p role="status" data-draft-status>'+
           (receiptId?'Черновик сохранён на устройстве.':'Черновик ещё не сохранён.')+'</p><p role="alert" data-stock-error></p>'+
           '<div class="place-actions"><button type="button" data-save-draft>Сохранить черновик</button>'+
           '<button type="button" data-delete-draft'+(receiptId?'':' hidden')+'>Удалить черновик</button></div>'+
@@ -303,6 +324,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         return '<fieldset class="stock-line" data-line="'+h(line.id)+'"><legend>'+h(item?.name||'Карточка недоступна')+'</legend>'+
           '<p class="place-meta">'+h(accounting[item?.details.accounting]||'')+' · '+h(item?.details.unit||'')+'</p>'+
           (moving(screen)?'<p class="place-meta" data-line-source>Источник: '+h(sourceLabel(line.from))+'</p>':'')+
+          (screen==='receipt'?receiptStockMarkup(line.itemId)+'<p class="receipt-target" data-line-receipt-target></p>':'')+
           (!moving(screen)&&line.originalSource&&model.importedSource&&samePlace(coordinates(model.warehouseId,model.placeId),model.importedSource)&&
             !samePlace(line.originalSource,model.importedSource)?'<p class="place-meta">Место из документа: '+
             h(available.find(w=>w.id===line.originalSource.warehouseId)?.name||'Склад')+' / '+h(path(places,line.originalSource.placeId))+'</p>':'')+
@@ -822,6 +844,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             '" data-source-place="'+h(entry.from?.placeId)+'">'+h(label)+(info?' · '+h(inventoryLabel(info.inventory_no)):'')+
             (entry.from?' · '+h(sourceLabel(entry.from))+' · '+h(amount(entry.quantity))+
               ' · Всего на доступных складах: '+h(amount(sourceTotals.get(entry.itemId))):'')+
+            (screen==='receipt'?receiptStockMarkup(entry.itemId,true):'')+
             (entry.loan?' · Выдача '+h(entry.loan.document?.number?'№ '+entry.loan.document.number:'от '+stockDate(entry.loan.document?.document_date))+
               ' · '+displayDecimal(entry.loan.projected,quantityScale):'')+(reason?' · '+reason:'')+'</button>'
         }).join('')+(listing.length>matchLimit?'<button type="button" data-more-matches>Показать ещё</button>':'')||'<p>Доступное имущество не найдено.</p>':''
@@ -854,6 +877,18 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
             'Доступно: '+displayDecimal(balance.before,quantityScale)+' · После: '+displayDecimal(balance.after,quantityScale):
             'Остаток проверяется сервером после обратной проводки.'
         })
+        if(screen==='receipt') {
+          const targets=new Set()
+          form.querySelectorAll('[data-line]').forEach((block,index)=>{
+            const destination=sourceFor(model.lines[index])
+            const label=destination.warehouseId?sourceLabel(destination):'выберите склад'
+            block.querySelector('[data-line-receipt-target]').textContent='Куда поступит: '+label
+            targets.add(label)
+          })
+          const chosen=origin()
+          if(!targets.size) targets.add(chosen.warehouseId?sourceLabel(chosen):'выберите склад')
+          form.querySelector('[data-receipt-target]').textContent='Место поступления: '+[...targets].join('; ')
+        }
         const movingItems=new Set(snapshot.operations.filter(op=>op.command.type==='document'&&projecting(op,snapshot.confirmed?.cursor))
           .flatMap(op=>op.command.lines.map(line=>line.itemId)))
         const estimate=documentValue(model.lines.map(line=>({...line,
