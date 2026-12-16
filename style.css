@@ -253,4 +253,29 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 .receipt-stock-location { display:block; }
 .receipt-target { margin:.2rem 0; color:var(--accent); font-size:.875rem; font-weight:650; overflow-wrap:anywhere; }
 
+/* Material-first receipt: choose exact destination on each line. */
+.receipt-result { display:grid; gap:.35rem; padding:.55rem; border:1px solid var(--line); border-radius:10px; min-width:0; overflow-wrap:anywhere; }
+.receipt-result .place-meta { margin:0; }
+.receipt-result button,.receipt-picker button { min-height:44px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+.receipt-stock-location { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.5rem; width:100%; padding:.5rem; }
+.receipt-stock-location strong { color:var(--accent); white-space:nowrap; }
+.receipt-result [data-receipt-other],.receipt-change-place { color:var(--accent); text-align:left; }
+.receipt-picker[hidden] { display:none; }
+.receipt-quantity-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; align-items:end; }
+.receipt-quantity-fields input,.stock-receipt-form input,.stock-receipt-form select { min-width:0; max-width:100%; width:100%; box-sizing:border-box; }
+.stock-receipt-form .stock-extra { margin:.25rem 0; }
+.stock-receipt-form .stock-post:disabled { background:var(--line); color:var(--muted); opacity:.75; }
+.stock-receipt-form [data-receipt-target]:empty,.stock-receipt-form [data-receipt-total]:empty { display:none; }
+@media(max-width:650px), (pointer:coarse) and (hover:none) {
+  #root:has(.stock-receipt-screen) > header,#root:has(.stock-receipt-screen) > #account { display:none; }
+  .stock-receipt-screen > h1 { display:none; }
+  #root:has(.stock-receipt-screen) main { padding-top:.35rem; }
+  #root:has(.stock-receipt-screen) .app-back { margin-block:.1rem; }
+  .stock-receipt-form .stock-document-head h2 { font-size:1.25rem; }
+  .stock-receipt-form .stock-document-head p { font-size:.8rem; }
+  .stock-receipt-form .stock-document-body { gap:.45rem; }
+}
+.stock-receipt-form .stock-matches { display:grid; grid-template-columns:minmax(0,1fr); }
+.stock-receipt-form .stock-matches:empty { display:none; }
+
 .test-build-label{background:#ff8200;color:#231600;text-align:center;padding:calc(.25rem + env(safe-area-inset-top)) .5rem .25rem;font-weight:800;letter-spacing:.1em}
