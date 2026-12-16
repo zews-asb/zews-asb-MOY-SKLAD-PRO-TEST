@@ -142,8 +142,19 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 .stock-threshold { padding:.65rem; border:1px solid var(--line); border-radius:8px; margin-top:.65rem; }
 .stock-desk [hidden], [data-item-history] [hidden] { display:none; }
 
-.stock-line[data-invalid] { border-color: #b65b39; }
-.stock-line-error { color: inherit; font-weight: 600; overflow-wrap: anywhere; }
+/* Use the same error/attention palette as catalogue duplicate checks. */
+.stock-form { --stock-alarm:#9b2017; --stock-alarm-bg:#ffebe7; --stock-attention:#793200; }
+:root[data-theme=dark] .stock-form { --stock-alarm:#ffc1b8; --stock-alarm-bg:#512625; --stock-attention:#ffd099; }
+.stock-line[data-invalid] { border-color:var(--stock-alarm); }
+.stock-document .stock-line-error {
+  color:var(--stock-alarm); background:var(--stock-alarm-bg); border-inline-start:3px solid currentColor;
+  margin:.15rem 0; padding:.45rem .6rem; border-radius:6px; font-size:.875rem; font-weight:650; overflow-wrap:anywhere;
+}
+.stock-document input[aria-invalid=true] { border-color:var(--stock-alarm); }
+.stock-document input[aria-invalid=true]:focus { outline:2px solid var(--stock-alarm); outline-offset:1px; }
+.stock-document [data-stock-level=alarm],.stock-line[data-invalid] [data-summary-amount] { color:var(--stock-alarm); }
+.stock-document [data-stock-level=attention] { color:var(--stock-attention); }
+.stock-document [data-stock-level=normal] { color:var(--accent); }
 .sync-details { overflow-wrap: anywhere; }
 .sync-counts { display: flex; gap: .5rem 1rem; flex-wrap: wrap; }
 #cloud-center { min-width: 40px; min-height: 40px; }

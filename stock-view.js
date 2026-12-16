@@ -420,7 +420,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           (individual?'<p>Количество: '+h(quantityIssue(line,item?.details.accounting)?line.quantity:stockQuantity(line.quantity,item?.details.unit))+'</p>':input(stepped?'Количество, '+(item?.details.unit||''): 'Количество','quantity',line.quantity,'inputmode="decimal"'+(stepped?' autocomplete="off"':'') ))+
           (isOutgoing?'':input(individual?'Стоимость экземпляра':'Цена за единицу','unitCost',line.unitCost,'inputmode="decimal" autocomplete="off" placeholder="Не указана"')+'</div>')+
           (instance?'<p>Инвентарный № '+h(inventoryLabel(instance.inventory_no))+'</p>':'')+
-          '<p class="stock-line-error" data-line-error hidden></p>'+
+          '<p class="stock-line-error" id="stock-line-error-'+h(line.id)+'" data-line-error role="alert" hidden></p>'+
           (isOutgoing?'<p class="place-meta" data-line-balance></p>':'')+
           (loan?'<p class="place-meta">Выдача '+h(loan.document?.number?'№ '+loan.document.number:'от '+stockDate(loan.document?.document_date))+'</p>':'')+
           (hasCondition?'<label>Состояние<select name="assetCondition" aria-label="Состояние">'+
@@ -1042,11 +1042,25 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
           const {error,balance}=issues[index]
           block.toggleAttribute('data-invalid',Boolean(error))
           const warning=block.querySelector('[data-line-error]')
+          if(warning.textContent!==error) warning.textContent=error
           warning.hidden=!error
-          warning.textContent=error
+          const input=block.querySelector('[name=quantity]')
+          const line=model.lines[index]
+          if(input) {
+            const invalid=Boolean(quantityIssue(line,items.get(line.itemId)?.details.accounting)||balance?.after<0n)
+            input.setAttribute('aria-invalid',String(invalid))
+            if(invalid) input.setAttribute('aria-describedby',warning.id)
+            else input.removeAttribute('aria-describedby')
+          }
           const label=block.querySelector('[data-line-balance]')
-          if(label) label.textContent=balance?
-            screen==='expense'?(projectedItems.has(model.lines[index].itemId)?'Предварительно доступно: ':'Доступно: ')+stockQuantity(balance.before,items.get(model.lines[index].itemId)?.details.unit||'')+' · После расхода: '+stockQuantity(balance.after,items.get(model.lines[index].itemId)?.details.unit||''):
+          if(label&&screen==='expense'&&balance) {
+            const unit=items.get(line.itemId)?.details.unit||''
+            const available=(projectedItems.has(line.itemId)?'Предварительно доступно: ':'Доступно: ')+stockQuantity(balance.before,unit)+' · '
+            const after=document.createElement('span')
+            after.dataset.stockLevel=balance.after<0n?'alarm':balance.after===0n&&!error?'attention':'normal'
+            after.textContent='После расхода: '+stockQuantity(balance.after,unit)
+            label.replaceChildren(available,after)
+          } else if(label) label.textContent=balance?
             'Доступно: '+displayDecimal(balance.before,quantityScale)+' · После: '+displayDecimal(balance.after,quantityScale):
             'Остаток проверяется сервером после обратной проводки.'
         })
