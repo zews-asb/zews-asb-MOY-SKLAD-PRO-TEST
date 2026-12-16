@@ -1,7 +1,7 @@
 // The build replaces these literals with the cache revision and asset list.
 const prefix = 'sklad:' + self.registration.scope + ':'
-const cacheName = prefix + 'b4381c59dfc7e749'
-const appVersion = '0.6.2'
+const cacheName = prefix + 'eb7a6158405208af'
+const appVersion = '0.6.3-rc.1'
 const assets = ["app.js","catalog-view.js","catalog.js","cloud.js","icon192.png","icon512.png","index.html","launch.js","manifest.webmanifest","offline-ready.js","places-view.js","places.js","start.js","stock-custody.js","stock-explorer.js","stock-format.js","stock-home.js","stock-journal.js","stock-operations.js","stock-replica.js","stock-view.js","stock.js","store.js","style.css","sync-center.js","version.js"].map(path => new URL(path, self.registration.scope).href)
 const entry = new URL('index.html', self.registration.scope).href
 const start = new URL('./', self.registration.scope)
@@ -21,6 +21,7 @@ async function saveAssets(cache, urls) {
       const markup = await response.clone().text()
       if (!markup.includes('id="offline-status"') ||
           !markup.includes('<meta name="app-version" content="'+appVersion+'">') ||
+          !markup.includes('<meta name="app-revision" content="'+cacheName.slice(prefix.length)+'">') ||
           (appBundles.length && !appBundles.some(bundle => markup.includes(new URL(bundle).pathname.split('/').pop())))) {
         throw Error('Получена стартовая страница другой версии')
       }
@@ -62,7 +63,7 @@ self.addEventListener('message', event => {
     const keys = new Set((await cache.keys()).map(request => request.url))
     try {
       await saveAssets(cache, assets.filter(url => !keys.has(url)))
-      event.ports[0].postMessage({ready:true,version:appVersion})
+      event.ports[0].postMessage({ready:true,version:appVersion,revision:cacheName.slice(prefix.length)})
     } catch {
       event.ports[0].postMessage({ready:false})
     }

@@ -5,12 +5,13 @@ update.type = 'button'
 update.textContent = 'Загрузить новую версию'
 update.hidden = true
 update.onclick = () => {
-  if (document.querySelector('main form[data-catalog-form], main form[data-place-form], main form[data-edit]') &&
+  if (document.querySelector('main form[data-catalog-form], main form[data-place-form], main form[data-edit], main form[data-receipt]') &&
       !window.confirm('Перезагрузить приложение? Несохранённые поля формы могут быть потеряны.')) return
   location.reload()
 }
 retry.after(update)
 const pageVersion = document.querySelector('meta[name="app-version"]')?.content
+const pageRevision = document.querySelector('meta[name="app-revision"]')?.content
 let generation = 0
 let checking
 
@@ -52,7 +53,9 @@ async function prepare() {
           channel.port1.onmessage = e => {
             if (controller !== navigator.serviceWorker.controller) return
             if (e.data?.ready) {
-              update.hidden = !pageVersion || !e.data.version || e.data.version===pageVersion
+              const newerVersion = pageVersion && e.data.version && e.data.version!==pageVersion
+              const newerRevision = pageRevision && e.data.revision && e.data.revision!==pageRevision
+              update.hidden = !(newerVersion || newerRevision)
               resolve()
             }
             else reject(Error('Офлайн-копия неполна. Откройте приложение с интернетом и повторите подготовку.'))

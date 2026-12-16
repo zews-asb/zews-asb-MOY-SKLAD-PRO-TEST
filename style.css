@@ -204,11 +204,23 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 /* iPhone/compact touch screens: the page, not the shrinking document, scrolls.
    Keep the footer in normal flow so the keyboard never squeezes the fields. */
 @media(max-width:650px), (pointer:coarse) and (hover:none) {
+  .stock-editor-screen > h1 { font-size:1.35rem; margin:.1rem 0 .4rem; }
+  .stock-editor-screen > .place-tabs {
+    flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin;
+    gap:.35rem; margin:.3rem 0 .65rem; padding-bottom:.15rem;
+  }
+  .stock-editor-screen > .place-tabs button { flex:0 0 auto; white-space:nowrap; padding:.45rem .7rem; font-size:.875rem; }
+  .stock-editor-screen > p:empty { display:none; }
   .stock-document { max-height:none; }
+  .stock-document-body { padding:.65rem; gap:.45rem; }
+  .stock-document .stock-line { margin:.25rem 0; padding:.55rem; gap:.45rem; }
+  .stock-document .stock-line .place-meta { margin:.15rem 0; }
+  .stock-document .stock-location { gap:.45rem; }
+  .stock-document-footer { padding:.55rem .65rem; }
   .stock-document-body { overflow:visible; min-height:0; flex:0 0 auto; }
   .stock-document-footer { max-height:none; overflow:visible; }
   .stock-document input,.stock-document textarea,.stock-document select {
-    scroll-margin-block:.75rem 5.5rem;
+    scroll-margin-block:.75rem;
   }
   #root[data-stock-keyboard] > nav.bottom-nav { visibility:hidden; pointer-events:none; }
   #root[data-stock-keyboard] .stock-document input,

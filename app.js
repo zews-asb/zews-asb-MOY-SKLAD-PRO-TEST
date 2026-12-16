@@ -31,19 +31,37 @@ const time = stockDate
 // while a stock editor text field really has a reduced visual viewport.
 export function bindStockViewport(root) {
   const viewport=window.visualViewport
-  let fullHeight=0, previousWidth=0, frame=0
+  let fullHeight=0, previousWidth=0, frame=0, settleTimer=0
+  const compact=window.matchMedia('(max-width:650px), (pointer:coarse) and (hover:none)')
+  const field=()=>{
+    const active=document.activeElement
+    return active&&root.contains(active)&&active.closest('.stock-document')&&
+      active.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=number]')?active:null
+  }
+  const reveal=()=>{
+    const active=field()
+    if(!active||!compact.matches||!root.hasAttribute('data-stock-keyboard')) return
+    const top=(viewport?.offsetTop||0)+12
+    const bottom=(viewport?.offsetTop||0)+(viewport?.height||innerHeight)-12
+    const rect=active.getBoundingClientRect()
+    // Safari can pan the visual viewport without changing the layout viewport.
+    // Correct only an obscured active control, never recenter on every keypress.
+    const delta=rect.bottom>bottom?rect.bottom-bottom:rect.top<top?rect.top-top:0
+    if(Math.abs(delta)>2) window.scrollBy({top:delta,behavior:'instant'})
+  }
   const update=()=>{
     const height=viewport?.height||innerHeight, width=innerWidth
     const layoutHeight=Math.max(innerHeight,document.documentElement.clientHeight)
-    const active=document.activeElement
-    const editing=Boolean(active&&root.contains(active)&&active.closest('.stock-document')&&
-      active.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=number]'))
+    const editing=Boolean(field())
     if(width!==previousWidth||!editing) {
       fullHeight=Math.max(layoutHeight,height)
       previousWidth=width
     } else fullHeight=Math.max(fullHeight,layoutHeight,height)
     root.style.setProperty('--visible-height',height+'px')
-    root.toggleAttribute('data-stock-keyboard',editing&&(viewport?.scale||1)<=1.05&&fullHeight-height>=120)
+    const keyboard=compact.matches&&editing&&(viewport?.scale||1)<=1.05&&fullHeight-height>=120
+    root.toggleAttribute('data-stock-keyboard',keyboard)
+    clearTimeout(settleTimer)
+    if(keyboard) settleTimer=setTimeout(reveal,160)
   }
   const afterFocus=()=>{
     cancelAnimationFrame(frame)
@@ -55,6 +73,7 @@ export function bindStockViewport(root) {
   root.addEventListener('focusin',update)
   root.addEventListener('focusout',afterFocus)
   return ()=>{
+    clearTimeout(settleTimer)
     cancelAnimationFrame(frame)
     viewport?.removeEventListener('resize',update)
     window.removeEventListener('resize',update)

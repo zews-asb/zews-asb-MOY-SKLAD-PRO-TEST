@@ -646,7 +646,7 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
         if (previous) openDocument(previous)
         else newDocument()
       }
-      section.innerHTML='<div class="stock-screen"><h1>'+(screen==='passport'?'Электронный паспорт':screen==='balances'?'Остатки':'Складской учёт')+'</h1>'+(screen==='passport'?'':tabs)+
+      section.innerHTML='<div class="stock-screen'+(editing(screen)?' stock-editor-screen':'')+'"><h1>'+(screen==='passport'?'Электронный паспорт':screen==='balances'?'Остатки':'Складской учёт')+'</h1>'+(screen==='passport'?'':tabs)+
         '<p class="place-status" role="status">'+(navigator.onLine?'':'Без интернета. ')+
         (pending?'Ожидают синхронизации: '+pending+'. ':'')+(conflicts?'Отклонены: '+conflicts+'. ':'')+h(cloud.stockStatus())+'</p>'+
         '<p role="status" data-operation-status>'+h(postMessage||message)+'</p>'+
@@ -718,7 +718,13 @@ export function createStockView(section,stock,sources,cloud,openJournal,mountIns
       }
       if(screen==='objects') void objectTotals()
       const form=section.querySelector('[data-receipt]')
-      if(form && lastRenderedScreen!==screen) form.scrollIntoView({block:'start'})
+      if(form && lastRenderedScreen!==screen) {
+        if(window.matchMedia('(max-width:650px), (pointer:coarse) and (hover:none)').matches) {
+          const tab=section.querySelector('[data-stock-tab][aria-pressed=true]')
+          const bar=tab?.parentElement
+          if(bar&&tab) bar.scrollLeft=Math.max(0,tab.offsetLeft-bar.offsetLeft-(bar.clientWidth-tab.offsetWidth)/2)
+        } else form.scrollIntoView({block:'start'})
+      }
       lastRenderedScreen=screen
       function readForm() {
         if (!form) return
