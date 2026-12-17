@@ -1,1 +1,1 @@
-export const appVersion = '0.7.0-alpha.2'
+export const appVersion = '0.7.0-alpha.3'

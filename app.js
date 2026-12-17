@@ -303,7 +303,8 @@ export function mount(root,store,cloud,places,catalog,stock){
         releaseInventory=mountInventory(section,data.rows,(row,location)=>navigate('Учёт',false,()=>stockView.openOperation('receipt',{itemId:row.id,individual:row.details.accounting==='individual',...location})),()=>navigate('Каталог'),{
           request:(action,code,target)=>cloud.inventoryCode(owner,action,code,target),
           refreshRows:async()=> (await catalog.snapshot(owner)).rows,
-          onNew:()=>navigate('Каталог',false,()=>catalogView.openNew()),
+          onNew:proposal=>navigate('Каталог',false,()=>catalogView.openNew(proposal)),
+          productLookup:gtin=>cloud.inventoryProduct(owner,gtin),
           remember:value=>{inventoryScan=value},
           initial:inventoryScan,
           locations:async row=>{

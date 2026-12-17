@@ -1,3 +1,5 @@
+import {marketplaceProduct,suggestCategory,productDraft} from './inventory-product.js'
+import {ancestry} from './places.js'
 import {catalogItems} from './catalog.js'
 import {escape as h} from './stock-journal.js'
 
@@ -24,6 +26,8 @@ export function identifyCode(value,format='') {
 }
 // A GTIN is shared across EAN/UPC and GS1 labels; no serial, URL or tracking metadata is stored.
 export function inventoryCodeKey(code) {
+  const market=marketplaceProduct(code.raw)
+  if(market)return 'raw:'+(market.source==='Ozon'?'ozon:':'wb:')+market.id
   if(!code.raw||['invalid','qr-link'].includes(code.kind))return null
   const raw=code.gtin||code.raw
   if(validGtin(raw))return 'gtin:'+raw.padStart(14,'0')
@@ -50,9 +54,9 @@ function decoder() {
   return loading
 }
 export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
-  host.innerHTML='<div class="inventory-screen"><h1>Умная инвентаризация</h1><p class="place-meta">Сканируйте код на товаре или этикетке.</p><button type="button" class="inventory-primary" data-camera>Сканировать камерой</button><video data-video playsinline muted hidden></video><button type="button" data-stop hidden>Остановить камеру</button><label class="inventory-photo">Распознать код на фото<input type="file" accept="image/*" data-photo></label><form data-manual><label>Код или артикул<input type="text" data-code autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048"></label><button>Найти</button></form><p data-status role="status"></p><div data-result></div><details><summary>Что пока поддерживается</summary><p>Коды запоминаются после подтверждения. Новая привязка требует интернета. Фото без кода и внешние справочники пока не подключены.</p></details></div>'
+  host.innerHTML='<div class="inventory-screen"><h1>Умная инвентаризация</h1><p class="place-meta">Сканируйте код на товаре или этикетке.</p><button type="button" class="inventory-primary" data-camera>Сканировать камерой</button><video data-video playsinline muted hidden></video><button type="button" data-stop hidden>Остановить камеру</button><label class="inventory-photo">Распознать код на фото<input type="file" accept="image/*" data-photo></label><form data-manual><label>Код или артикул<input type="text" data-code autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" placeholder="Код, ozon:123 или wb:123"></label><button>Найти</button></form><p data-status role="status"></p><div data-result></div><details><summary>Что пока поддерживается</summary><p>Коды запоминаются после подтверждения. Новая привязка требует интернета. Поиск GTIN в открытом справочнике выполняется по кнопке. Фото без кода пока не распознаётся.</p></details></div>'
   const el=sel=>host.querySelector(sel), video=el('[data-video]'), start=el('[data-camera]'), stop=el('[data-stop]'), status=el('[data-status]'), result=el('[data-result]'), input=el('[data-code]')
-  let closed=false, generation=0, controls=null, matched=[], current=null, binding=null, choices=[], locations=[]
+  let closed=false, generation=0, controls=null, matched=[], current=null, binding=null, choices=[], locations=[], productSuggestion=null
   function halt() {
     generation++; controls?.stop(); controls=null
     video.srcObject?.getTracks?.().forEach(track=>track.stop())
@@ -60,7 +64,7 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
   }
   const describe=row=>h([row.details.manufacturer,row.details.model,row.details.article].filter(Boolean).join(' · '))
   const footer='<button type="button" data-catalog>Открыть каталог</button><button type="button" data-again>Следующий код</button>'
-  const heading=code=>'<strong>'+h(labels[code.kind])+'</strong>'+(code.gtin?'<p>GTIN: '+h(code.gtin)+'</p>':'')
+  const heading=code=>{const market=marketplaceProduct(code.raw);return '<strong>'+h(market?market.source+' · '+market.id:labels[code.kind])+'</strong>'+(code.gtin?'<p>GTIN: '+h(code.gtin)+'</p>':'')}
   function chooser(query='') {
     choices=catalogItems(rows,{query}).slice(0,40)
     const list=result.querySelector('[data-choices]')
@@ -87,7 +91,7 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
   async function show(raw,format='') {
     halt();const turn=generation,code=identifyCode(raw,format),key=inventoryCodeKey(code)
     current={raw,format,code,key};options.remember?.({raw,format})
-    input.value=code.gtin||code.raw;binding=null;locations=[]
+    input.value=code.gtin||code.raw;binding=null;locations=[];productSuggestion=null
     status.textContent=''
     result.innerHTML='<article class="place-details">'+heading(code)+'<p>Проверяем код…</p></article>'
     let answer=null
@@ -103,12 +107,42 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
     if(closed||turn!==generation)return
     if(answer?.status==='bound')return renderBound(code,answer,turn)
     matched=inventoryMatches(rows,code)
+    const market=marketplaceProduct(code.raw)
+    const external=code.gtin?'<div class="inventory-external"><button type="button" data-external>Найти товар во внешнем справочнике</button><small>Передаётся только GTIN, без серийного номера и данных склада.</small><div data-external-result></div></div>':
+      market?'<div class="inventory-external"><strong>Карточка '+h(market.source)+'</strong><span>Артикул площадки: '+h(market.id)+'</span><a href="'+h(market.url)+'" target="_blank" rel="noopener noreferrer">Открыть товар на площадке ↗</a><p class="place-meta">Название и характеристики проверьте на странице товара.</p></div>':
+      code.kind==='qr-link'?'<p class="place-meta">Неизвестный адрес не открывается автоматически.</p>':''
     const candidates=matched.length?'<p>Совпадение по артикулу (проверьте товар):</p>'+matched.map((row,i)=>'<button type="button" class="inventory-match" data-article="'+i+'"><strong>'+h(row.name)+'</strong><span>'+describe(row)+'</span><span>Выбрать ›</span></button>').join(''):''
     result.innerHTML='<article class="place-details">'+heading(code)+
-      (key&&answer?.status==='unknown'?'<p class="inventory-attention">Код ещё не привязан.</p>'+candidates+'<label>Найти существующий товар<input type="search" data-find-item placeholder="Название, модель или артикул" autocomplete="off"></label><div data-choices></div><button type="button" data-new>Создать карточку товара</button>':
+      external+(key&&answer?.status==='unknown'?'<p class="inventory-attention">Код ещё не привязан.</p>'+candidates+'<label>Найти существующий товар<input type="search" data-find-item placeholder="Название, модель или артикул" autocomplete="off"></label><div data-choices></div><button type="button" data-new>Создать карточку товара</button>':
       (key?'<p class="inventory-attention">Связь с сервером недоступна. Привязка не проверена. Новые привязки возможны после подключения.</p>':'<p>Этот код нельзя привязать автоматически. Проверьте маркировку вручную.</p>')+
       matched.map((row,i)=>'<button type="button" class="inventory-match" data-match="'+i+'"><strong>'+h(row.name)+'</strong><span>'+describe(row)+'</span><span>Оформить приход ›</span></button>').join(''))+footer+'</article>'
     if(result.querySelector('[data-choices]'))chooser()
+  }
+  async function externalLookup(button) {
+    if(!current?.code.gtin||!options.productLookup)return
+    const turn=generation,gtin=current.code.gtin
+    const box=result.querySelector('[data-external-result]')
+    button.disabled=true;box.textContent='Ищем в открытом справочнике…'
+    try {
+      const answer=await options.productLookup(gtin)
+      if(closed||turn!==generation)return
+      if(answer?.status!=='found'||!answer.product?.name) {
+        box.textContent=answer?.status==='incomplete'?'Код найден, но в справочнике недостаточно сведений о товаре. Создайте карточку вручную.':'Товар не найден. Можно создать карточку вручную или привязать существующую.'
+        return
+      }
+      const product=answer.product
+      if(!validGtin(product.gtin)||product.gtin.padStart(14,'0')!==gtin.padStart(14,'0'))throw Error('wrong product')
+      const category=suggestCategory(product)
+      const candidates=[...rows.values()].filter(r=>r.kind==='category'&&!r.deleted&&r.name.toLowerCase()===category.toLowerCase()&&ancestry(rows,r.id).valid&&!ancestry(rows,r.id).nodes.some(node=>node.archived||node.deleted))
+      productSuggestion=productDraft(product,candidates.length===1?candidates[0].id:null)
+      box.innerHTML='<div class="inventory-match"><strong>'+h(product.name)+'</strong>'+
+        (product.brand?'<span>Бренд: '+h(product.brand)+'</span>':'')+
+        (product.quantity?'<span>Упаковка: '+h(product.quantity)+'</span>':'')+
+        (product.category?'<span>Категория источника: '+h(product.category)+'</span>':'')+
+        (category?'<span class="inventory-attention">Предложение категории: '+h(category)+(candidates.length===1?'':' (выберите или создайте вручную)')+'</span>':'')+
+        '<small>'+h(product.source)+' · данные требуют сверки с товаром</small></div><button type="button" data-use-product>Заполнить черновик карточки</button>'
+    }catch{if(!closed&&turn===generation)box.textContent='Справочник недоступен или достигнут лимит запросов. Попробуйте позже.'}
+    finally{if(!closed&&turn===generation)button.disabled=false}
   }
   async function bind(row) {
     if(!current?.key||!row)return
@@ -175,6 +209,8 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
       try{await options.request('unbind',key,binding.itemId);if(!closed&&turn===generation)await show(raw,format)}
       catch{if(!closed&&turn===generation){status.textContent='Отвязка не подтверждена. Проверьте код повторно.';button.disabled=false}}
     }
+    else if(button.hasAttribute('data-external'))await externalLookup(button)
+    else if(button.hasAttribute('data-use-product')&&productSuggestion)options.onNew?.(productSuggestion)
     else if(button.hasAttribute('data-new'))options.onNew?.()
     else if(button.hasAttribute('data-catalog'))onCatalog()
     else if(button.hasAttribute('data-again')){halt();current=null;options.remember?.(null);result.replaceChildren();input.value='';status.textContent='';input.focus()}
