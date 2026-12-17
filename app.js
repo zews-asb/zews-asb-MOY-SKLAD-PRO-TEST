@@ -1,3 +1,4 @@
+import {mountInventory} from './inventory.js'
 import { indexAssets, mountAssetSearch } from './stock-explorer.js'
 import { syncSummary, syncMarkup } from './sync-center.js'
 import { stockDate } from './stock-format.js'
@@ -83,7 +84,7 @@ export function bindStockViewport(root) {
   }
 }
 export function mount(root,store,cloud,places,catalog,stock){
-  let page='Главная', stamp=0, stopped=false, editor, placeView, placeWarehouse
+  let page='Главная', stamp=0, stopped=false, editor, placeView, placeWarehouse, releaseInventory
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('sklad-change'):null
   let searchFilters={query:'',status:'',warehouse:'',category:''}, searchIndex=null, searchView
   let attention='', journalOptions={}, journalRefresh=false, releaseJournal
@@ -291,6 +292,15 @@ export function mount(root,store,cloud,places,catalog,stock){
       for (const button of nav.querySelectorAll('button[data-page]')) button.setAttribute('aria-current', button.dataset.page===topRoute(page)?'page':'false')
       root.dataset.home=String(page==='Главная')
       back.hidden=page==='Главная'||!history.state?.skladBack
+      if(page==='Инвентаризация') {
+        if(releaseInventory)return
+        const owner=cloud.session()?.id
+        if(!owner){section.innerHTML='<h1>Умная инвентаризация</h1><p>Войдите в аккаунт.</p>';return}
+        const data=await catalog.snapshot(owner)
+        if(stopped||ticket!==stamp||owner!==cloud.session()?.id)return
+        releaseInventory=mountInventory(section,data.rows,row=>navigate('Учёт',false,()=>stockView.openOperation('receipt',{itemId:row.id,individual:row.details.accounting==='individual'})),()=>navigate('Каталог'))
+        return
+      }
       if(page==='Поиск') {
         const owner=cloud.session()?.id
         if(!owner) {section.innerHTML='<h1>Найти имущество</h1><p>Войдите для поиска имущества.</p>';return}
@@ -349,12 +359,13 @@ export function mount(root,store,cloud,places,catalog,stock){
         section.innerHTML='<h1>Ещё</h1><div class="stock-attention">'+[
           ['employees','Сотрудники'],['objects','Объекты'],['loans','Выданное имущество']]
           .map(([id,label])=>'<button data-more-stock="'+id+'">'+label+'</button>').join('')+
-          '<button data-more-action="catalog">Каталог имущества</button><button data-more-action="theme">Настройки темы</button><button data-more-action="sync">Синхронизация</button>'+
+          '<button data-more-action="inventory">Умная инвентаризация</button><button data-more-action="catalog">Каталог имущества</button><button data-more-action="theme">Настройки темы</button><button data-more-action="sync">Синхронизация</button>'+
           '<button data-more-action="warehouse-queue">Очередь складов</button></div>'+
           '<p class="app-version">Версия '+appVersion+'</p>'
         section.onclick=event=>{
           const button=event.target.closest('button')
           if(button?.dataset.moreStock) navigate('Учёт',false,()=>stockView.show(button.dataset.moreStock))
+          if(button?.dataset.moreAction==='inventory') navigate('Инвентаризация')
           if(button?.dataset.moreAction==='catalog') navigate('Каталог')
           if(button?.dataset.moreAction==='theme') theme()
           if(button?.dataset.moreAction==='sync') navigate('Синхронизация')
@@ -386,6 +397,7 @@ export function mount(root,store,cloud,places,catalog,stock){
           operations.filter(op=>op.status==='conflict').length,attention)
         section.onclick=event=>{
           const button=event.target.closest('button')
+          if(button?.hasAttribute('data-home-inventory')) return navigate('Инвентаризация')
           if(button?.dataset.homeOp) return navigate('Учёт',false,()=>stockView.openOperation(button.dataset.homeOp,{}))
           if(button?.hasAttribute('data-home-search')) return navigate('Поиск',false,()=>{searchFilters.warehouse=''})
           if(button?.dataset.lowItem) return navigate('Каталог',false,()=>catalogView.openItem(button.dataset.lowItem))
@@ -530,6 +542,7 @@ export function mount(root,store,cloud,places,catalog,stock){
       places:placeView,warehouse:placeWarehouse,scroll:window.scrollY}
   }
   function changePage(next,keepJournal=false) {
+    if(page==='Инвентаризация'&&next!=='Инвентаризация'){releaseInventory?.();releaseInventory=null}
     if(page==='Журнал'&&next!=='Журнал') {releaseJournal?.();releaseJournal=null}
     if(page==='Каталог'&&next!=='Каталог') catalogView.suspend()
     if(page==='Учёт'&&next!=='Учёт') stockView.suspend()
@@ -584,6 +597,7 @@ export function mount(root,store,cloud,places,catalog,stock){
     const ownerChanged = visibleOwner !== owner
     visibleOwner = owner
     if (ownerChanged) {
+      releaseInventory?.();releaseInventory=null
       visited.clear()
       references.clear();referencesOwner=owner
       searchIndex=null;searchFilters={query:'',status:'',warehouse:'',category:''}
@@ -596,6 +610,7 @@ export function mount(root,store,cloud,places,catalog,stock){
       editor = undefined
       section.replaceChildren()
     }
+    if(page==='Инвентаризация') {if(ownerChanged||!releaseInventory)void render();return}
     if(page==='Поиск') {void render();return}
     if(page==='Синхронизация') {void render();return}
     if (page==='Журнал'&&!ownerChanged) {
@@ -622,6 +637,6 @@ export function mount(root,store,cloud,places,catalog,stock){
   if(channel)channel.onmessage=refresh
   window.addEventListener('online',refresh);window.addEventListener('offline',refresh)
   refresh()
-  return ()=>{stopped=true;releaseJournal?.();stockView.reset();catalogView.close();leavePlaces();cloud.events.removeEventListener('change',refresh);cloud.events.removeEventListener('progress',progress);channel?.close();window.removeEventListener('online',refresh);window.removeEventListener('offline',refresh);
+  return ()=>{stopped=true;releaseInventory?.();releaseJournal?.();stockView.reset();catalogView.close();leavePlaces();cloud.events.removeEventListener('change',refresh);cloud.events.removeEventListener('progress',progress);channel?.close();window.removeEventListener('online',refresh);window.removeEventListener('offline',refresh);
     window.removeEventListener('popstate',restore);releaseViewport()}
 }

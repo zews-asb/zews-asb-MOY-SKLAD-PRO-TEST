@@ -47,6 +47,7 @@ export function homeMarkup(snapshot,sources,pending,conflicts,attention) {
       '<button type="button" '+(id==='search'?'data-home-search':'data-home-op="'+id+'"')+'>'+
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg>'+
       '<span>'+label+'</span></button>').join('')+'</div>'+
+    '<button type="button" class="inventory-entry" data-home-inventory>Умная инвентаризация · сканировать код</button>'+
     '<h2>Требует внимания</h2><div class="stock-attention">'+[
       ['low','Требуется пополнение',low.length],['unplaced','Не размещено',unplacedCount],
       ['overdue','Просроченные возвраты',overdue.length],['conflicts','Конфликты синхронизации',conflicts],['drafts','Черновики',drafts]]
