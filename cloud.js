@@ -257,6 +257,11 @@ export function connect(store, places, catalog, stock) {
     readJournal:(criteria,marker,pageSize=30,signal)=>rpc('sklad_stock_journal',{criteria,marker,page_size:pageSize},readSession()?.access,signal),
     objectTotals:(ids,detail,after)=>rpc('sklad_stock_object_totals',{object_ids:ids,detail_id:detail,after_item:after},readSession()?.access),
     readDocument:doc_id=>rpc('sklad_stock_document',{doc_id},readSession()?.access),
+    inventoryCode:(owner,action,code,target=null)=>lock(async()=>{
+      const session=readSession()
+      if(!session||session.id!==owner||!navigator.onLine)throw Error('Для проверки кода требуется интернет и вход в аккаунт.')
+      return rpc('sklad_inventory_code',{action,code,target},session.access)
+    }),
     session: readSession,
     exchange:()=>{
       const owner=readSession()?.id

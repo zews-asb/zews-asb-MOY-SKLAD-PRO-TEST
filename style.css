@@ -371,5 +371,9 @@ form[data-edit] textarea { min-height: 6rem; resize: vertical; font: inherit; co
 .inventory-screen article{display:grid;gap:.65rem;overflow-wrap:anywhere}
 .inventory-screen .inventory-match{display:grid;gap:.25rem;text-align:left;width:100%}
 .inventory-screen [hidden]{display:none!important}
+.inventory-screen .inventory-ok{color:var(--success,#349c7e);font-weight:700}
+.inventory-screen .inventory-attention{color:var(--warning,#ce8b24);font-weight:700}
+.inventory-screen .inventory-error{color:var(--danger,#e65b6c);font-weight:700}
+.inventory-screen [data-choices],.inventory-screen [data-locations]{display:grid;gap:.45rem}
 
 .test-build-label{background:#ff8200;color:#231600;text-align:center;padding:calc(.25rem + env(safe-area-inset-top)) .5rem .25rem;font-weight:800;letter-spacing:.1em}

@@ -418,7 +418,7 @@ export function createCatalogView(section,catalog,cloud,notify,loadDistribution,
     }
   }
 
-  return {render:draw,openItem:id=>{distributionLimit=60;tab='items';currentId=id;itemTab='balances';draft=null},
+  return {render:draw,openNew:()=>{tab='items';currentId=null;backToDraft=null;draft={kind:'item',type:'catalog.create',values:{name:'',parentId:null,unit:'шт.',accounting:'unit',attributes:[]}}},openItem:id=>{distributionLimit=60;tab='items';currentId=id;itemTab='balances';draft=null},
     suspend:()=>{ticket++},
     isHistory:()=>itemTab==='history'&&Boolean(currentId)&&!draft,showQueue:()=>{draft=null;backToDraft=null;tab='queue';currentId=null;message=''},isEditing:()=>Boolean(draft),close:()=>{ticket++;distributionLimit=60;resultLimit=80;draft=null;backToDraft=null;itemTab='balances';tab='items';currentId=null;category=null}}
 }

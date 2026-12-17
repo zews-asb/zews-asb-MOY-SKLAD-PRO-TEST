@@ -1,7 +1,9 @@
 import {mountInventory} from './inventory.js'
 import { indexAssets, mountAssetSearch } from './stock-explorer.js'
 import { syncSummary, syncMarkup } from './sync-center.js'
-import { stockDate } from './stock-format.js'
+import { ancestry } from './places.js'
+import { stockLocations } from './stock-operations.js'
+import { stockQuantity, stockDate } from './stock-format.js'
 import { homeMarkup, thresholdMarkup, saveThreshold } from './stock-home.js'
 import { mountJournal } from './stock-journal.js'
 import { createStockView, stockDistribution } from './stock-view.js'
@@ -84,7 +86,7 @@ export function bindStockViewport(root) {
   }
 }
 export function mount(root,store,cloud,places,catalog,stock){
-  let page='Главная', stamp=0, stopped=false, editor, placeView, placeWarehouse, releaseInventory
+  let page='Главная', stamp=0, stopped=false, editor, placeView, placeWarehouse, releaseInventory, inventoryScan
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('sklad-change'):null
   let searchFilters={query:'',status:'',warehouse:'',category:''}, searchIndex=null, searchView
   let attention='', journalOptions={}, journalRefresh=false, releaseJournal
@@ -298,7 +300,21 @@ export function mount(root,store,cloud,places,catalog,stock){
         if(!owner){section.innerHTML='<h1>Умная инвентаризация</h1><p>Войдите в аккаунт.</p>';return}
         const data=await catalog.snapshot(owner)
         if(stopped||ticket!==stamp||owner!==cloud.session()?.id)return
-        releaseInventory=mountInventory(section,data.rows,row=>navigate('Учёт',false,()=>stockView.openOperation('receipt',{itemId:row.id,individual:row.details.accounting==='individual'})),()=>navigate('Каталог'))
+        releaseInventory=mountInventory(section,data.rows,(row,location)=>navigate('Учёт',false,()=>stockView.openOperation('receipt',{itemId:row.id,individual:row.details.accounting==='individual',...location})),()=>navigate('Каталог'),{
+          request:(action,code,target)=>cloud.inventoryCode(owner,action,code,target),
+          refreshRows:async()=> (await catalog.snapshot(owner)).rows,
+          onNew:()=>navigate('Каталог',false,()=>catalogView.openNew()),
+          remember:value=>{inventoryScan=value},
+          initial:inventoryScan,
+          locations:async row=>{
+            const [snapshot,sources]=await Promise.all([stock.snapshot(owner,{view:'item',item:row.id}),stockSources(owner)])
+            return (stockLocations(snapshot).get(row.id)||[]).map(({from,quantity})=>({
+              ...from,warehouse:sources.warehouses.find(w=>w.id===from.warehouseId)?.name||'Склад недоступен',
+              place:from.placeId&&from.placeId!=='none'?ancestry(sources.places,from.placeId).nodes.reverse().map(p=>p.name).join(' / ')||'Место недоступно':'Не размещено',
+              quantity:stockQuantity(quantity,row.details.unit)
+            }))
+          }
+        })
         return
       }
       if(page==='Поиск') {
@@ -597,7 +613,7 @@ export function mount(root,store,cloud,places,catalog,stock){
     const ownerChanged = visibleOwner !== owner
     visibleOwner = owner
     if (ownerChanged) {
-      releaseInventory?.();releaseInventory=null
+      releaseInventory?.();releaseInventory=null;inventoryScan=null
       visited.clear()
       references.clear();referencesOwner=owner
       searchIndex=null;searchFilters={query:'',status:'',warehouse:'',category:''}

@@ -22,6 +22,14 @@ export function identifyCode(value,format='') {
   if(['EAN_8','EAN_13','UPC_A'].includes(fmt)) return {kind:'invalid',raw,keys:[]}
   return {kind:'article',raw,keys:[raw]}
 }
+// A GTIN is shared across EAN/UPC and GS1 labels; no serial, URL or tracking metadata is stored.
+export function inventoryCodeKey(code) {
+  if(!code.raw||['invalid','qr-link'].includes(code.kind))return null
+  const raw=code.gtin||code.raw
+  if(validGtin(raw))return 'gtin:'+raw.padStart(14,'0')
+  if(raw.length>200||/[\x00-\x1f\x7f]/.test(raw))return null
+  return 'raw:'+raw
+}
 export function inventoryMatches(rows,code) {
   return catalogItems(rows).filter(item=>{
     const article=String(item.details.article||'').trim()
@@ -41,24 +49,81 @@ function decoder() {
   }).catch(error=>{loading=null;throw error})
   return loading
 }
-export function mountInventory(host,rows,onReceipt,onCatalog) {
-  host.innerHTML='<div class="inventory-screen"><h1>Умная инвентаризация</h1><p class="place-meta">Сканируйте код на товаре или этикетке.</p><button type="button" class="inventory-primary" data-camera>Сканировать камерой</button><video data-video playsinline muted hidden></video><button type="button" data-stop hidden>Остановить камеру</button><label class="inventory-photo">Распознать код на фото<input type="file" accept="image/*" data-photo></label><form data-manual><label>Код или артикул<input type="text" data-code autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048"></label><button>Найти</button></form><p data-status role="status"></p><div data-result></div><details><summary>Что пока поддерживается</summary><p>Поиск по заполненному артикулу в каталоге. Фото без кода и внешние справочники пока не подключены. Никаких автоматических приходов.</p></details></div>'
+export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
+  host.innerHTML='<div class="inventory-screen"><h1>Умная инвентаризация</h1><p class="place-meta">Сканируйте код на товаре или этикетке.</p><button type="button" class="inventory-primary" data-camera>Сканировать камерой</button><video data-video playsinline muted hidden></video><button type="button" data-stop hidden>Остановить камеру</button><label class="inventory-photo">Распознать код на фото<input type="file" accept="image/*" data-photo></label><form data-manual><label>Код или артикул<input type="text" data-code autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048"></label><button>Найти</button></form><p data-status role="status"></p><div data-result></div><details><summary>Что пока поддерживается</summary><p>Коды запоминаются после подтверждения. Новая привязка требует интернета. Фото без кода и внешние справочники пока не подключены.</p></details></div>'
   const el=sel=>host.querySelector(sel), video=el('[data-video]'), start=el('[data-camera]'), stop=el('[data-stop]'), status=el('[data-status]'), result=el('[data-result]'), input=el('[data-code]')
-  let closed=false, generation=0, controls=null, matched=[]
+  let closed=false, generation=0, controls=null, matched=[], current=null, binding=null, choices=[], locations=[]
   function halt() {
     generation++; controls?.stop(); controls=null
     video.srcObject?.getTracks?.().forEach(track=>track.stop())
     video.srcObject=null;video.hidden=true;stop.hidden=true;start.disabled=false
   }
-  function show(raw,format='') {
-    halt()
-    const code=identifyCode(raw,format)
-    input.value=code.gtin||code.raw
-    matched=inventoryMatches(rows,code)
+  const describe=row=>h([row.details.manufacturer,row.details.model,row.details.article].filter(Boolean).join(' · '))
+  const footer='<button type="button" data-catalog>Открыть каталог</button><button type="button" data-again>Следующий код</button>'
+  const heading=code=>'<strong>'+h(labels[code.kind])+'</strong>'+(code.gtin?'<p>GTIN: '+h(code.gtin)+'</p>':'')
+  function chooser(query='') {
+    choices=catalogItems(rows,{query}).slice(0,40)
+    const list=result.querySelector('[data-choices]')
+    if(!list)return
+    list.innerHTML=choices.map((row,i)=>'<button type="button" class="inventory-match" data-bind="'+i+'"><strong>'+h(row.name)+'</strong><span>'+describe(row)+'</span><span>Привязать код ›</span></button>').join('')||'<p>Ничего не найдено.</p>'
+  }
+  async function renderBound(code,answer,turn) {
+    binding=answer
+    matched=catalogItems(rows).filter(row=>row.id===answer.itemId)
+    const row=matched[0]
+    result.innerHTML='<article class="place-details">'+heading(code)+
+      (row&&answer.active!==false?'<p class="inventory-ok">✓ Код привязан</p><strong>'+h(row.name)+'</strong><span>'+describe(row)+'</span><div data-locations><p>Загружаем остатки…</p></div><button type="button" data-match="0">Приход в другое место</button>':'<p class="inventory-error">Код уже занят. Карточка недоступна на устройстве или в архиве. Сначала проверьте каталог.</p>')+
+      '<button type="button" data-unbind>Отвязать код</button>'+footer+'</article>'
+    if(!row||answer.active===false)return
+    try {
+      const found=await options.locations(row)
+      if(closed||turn!==generation)return
+      locations=found
+      const box=result.querySelector('[data-locations]')
+      if(!box)return
+      box.innerHTML=locations.length?'<strong>Доступно по данным устройства</strong>'+locations.map((loc,i)=>'<button type="button" data-location="'+i+'" class="inventory-match"><strong>'+h(loc.warehouse)+'</strong><span>'+h(loc.place)+'</span><span>'+h(loc.quantity)+' · Пополнить ›</span></button>').join(''):'<p>Нет доступных складских остатков.</p>'
+    }catch{if(!closed&&turn===generation&&result.querySelector('[data-locations]'))result.querySelector('[data-locations]').textContent='Остатки недоступны.'}
+  }
+  async function show(raw,format='') {
+    halt();const turn=generation,code=identifyCode(raw,format),key=inventoryCodeKey(code)
+    current={raw,format,code,key};options.remember?.({raw,format})
+    input.value=code.gtin||code.raw;binding=null;locations=[]
     status.textContent=''
-    result.innerHTML='<article class="place-details"><strong>'+h(labels[code.kind])+'</strong>'+(code.gtin?'<p>GTIN: '+h(code.gtin)+'</p>':'')+
-      (matched.length?'<p>Проверьте соответствие товара перед приходом.</p>'+matched.map((row,i)=>'<button type="button" class="inventory-match" data-match="'+i+'"><strong>'+h(row.name)+'</strong><span>'+h([row.details.manufacturer,row.details.model,row.details.article].filter(Boolean).join(' · '))+'</span><span>Оформить приход ›</span></button>').join(''):'<p>Точный артикул в каталоге не найден. Проверьте карточку вручную; код не привязан автоматически.</p>')+
-      '<button type="button" data-catalog>Открыть каталог</button><button type="button" data-again>Следующий код</button></article>'
+    result.innerHTML='<article class="place-details">'+heading(code)+'<p>Проверяем код…</p></article>'
+    let answer=null
+    if(key) {
+      try {
+        answer=await options.request('lookup',key)
+        if(closed||turn!==generation)return
+        const fresh=await options.refreshRows()
+        if(closed||turn!==generation)return
+        rows=fresh
+      }catch{if(closed||turn!==generation)return}
+    }
+    if(closed||turn!==generation)return
+    if(answer?.status==='bound')return renderBound(code,answer,turn)
+    matched=inventoryMatches(rows,code)
+    const candidates=matched.length?'<p>Совпадение по артикулу (проверьте товар):</p>'+matched.map((row,i)=>'<button type="button" class="inventory-match" data-article="'+i+'"><strong>'+h(row.name)+'</strong><span>'+describe(row)+'</span><span>Выбрать ›</span></button>').join(''):''
+    result.innerHTML='<article class="place-details">'+heading(code)+
+      (key&&answer?.status==='unknown'?'<p class="inventory-attention">Код ещё не привязан.</p>'+candidates+'<label>Найти существующий товар<input type="search" data-find-item placeholder="Название, модель или артикул" autocomplete="off"></label><div data-choices></div><button type="button" data-new>Создать карточку товара</button>':
+      (key?'<p class="inventory-attention">Связь с сервером недоступна. Привязка не проверена. Новые привязки возможны после подключения.</p>':'<p>Этот код нельзя привязать автоматически. Проверьте маркировку вручную.</p>')+
+      matched.map((row,i)=>'<button type="button" class="inventory-match" data-match="'+i+'"><strong>'+h(row.name)+'</strong><span>'+describe(row)+'</span><span>Оформить приход ›</span></button>').join(''))+footer+'</article>'
+    if(result.querySelector('[data-choices]'))chooser()
+  }
+  async function bind(row) {
+    if(!current?.key||!row)return
+    if(!confirm('Привязать код к товару «'+row.name+'»?'))return
+    const turn=generation,{key,raw,format}=current
+    status.textContent='Сохраняем привязку…'
+    result.querySelectorAll('button').forEach(b=>b.disabled=true)
+    try{
+      const answer=await options.request('bind',key,row.id)
+      if(closed||turn!==generation)return
+      if(answer.status==='conflict'){status.textContent='Код уже привязан к другому товару.';alert('Код уже занят другим товаром. Повторно проверим привязку.')}
+      else if(answer.status!=='bound'){status.textContent='Карточка ещё не подтверждена сервером. Синхронизируйте каталог и повторите.';return}
+      await show(raw,format)
+    }catch{if(!closed&&turn===generation)status.textContent='Сохранение не подтверждено. Повторите поиск кода перед новой привязкой.'}
+    finally{if(!closed&&turn===generation)result.querySelectorAll('button').forEach(b=>b.disabled=false)}
   }
   start.onclick=async()=>{
     halt();const turn=generation
@@ -95,13 +160,26 @@ export function mountInventory(host,rows,onReceipt,onCatalog) {
     finally{URL.revokeObjectURL(url)}
   }
   el('[data-manual]').onsubmit=e=>{e.preventDefault();show(input.value)}
-  result.onclick=e=>{
+  result.oninput=e=>{if(e.target.matches('[data-find-item]'))chooser(e.target.value)}
+  result.onclick=async e=>{
     const button=e.target.closest('button')
     if(!button)return
-    if(button.hasAttribute('data-match')){const row=matched[Number(button.dataset.match)];if(row)onReceipt(row)}
+    if(button.hasAttribute('data-match')){const row=matched[Number(button.dataset.match)];if(row){options.remember?.(null);onReceipt(row)}}
+    else if(button.hasAttribute('data-location')){const loc=locations[Number(button.dataset.location)];if(loc&&matched[0]){options.remember?.(null);onReceipt(matched[0],{warehouseId:loc.warehouseId,placeId:loc.placeId})}}
+    else if(button.hasAttribute('data-bind'))await bind(choices[Number(button.dataset.bind)])
+    else if(button.hasAttribute('data-article'))await bind(matched[Number(button.dataset.article)])
+    else if(button.hasAttribute('data-unbind')&&binding&&current?.key){
+      if(!confirm('Отвязать этот код? Сам товар и остатки не изменятся.'))return
+      const turn=generation,{key,raw,format}=current
+      button.disabled=true
+      try{await options.request('unbind',key,binding.itemId);if(!closed&&turn===generation)await show(raw,format)}
+      catch{if(!closed&&turn===generation){status.textContent='Отвязка не подтверждена. Проверьте код повторно.';button.disabled=false}}
+    }
+    else if(button.hasAttribute('data-new'))options.onNew?.()
     else if(button.hasAttribute('data-catalog'))onCatalog()
-    else if(button.hasAttribute('data-again')){result.replaceChildren();input.value='';status.textContent='';input.focus()}
+    else if(button.hasAttribute('data-again')){halt();current=null;options.remember?.(null);result.replaceChildren();input.value='';status.textContent='';input.focus()}
   }
+  if(options.initial)void show(options.initial.raw,options.initial.format)
   const visibility=()=>{if(document.hidden)halt()}
   document.addEventListener('visibilitychange',visibility)
   return ()=>{closed=true;halt();document.removeEventListener('visibilitychange',visibility)}
