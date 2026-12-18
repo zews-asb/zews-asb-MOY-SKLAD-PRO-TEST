@@ -54,9 +54,11 @@ function decoder() {
   return loading
 }
 export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
-  host.innerHTML='<div class="inventory-screen"><h1>Умная инвентаризация</h1><p class="place-meta">Сканируйте код на товаре или этикетке.</p><button type="button" class="inventory-primary" data-camera>Сканировать камерой</button><video data-video playsinline muted hidden></video><button type="button" data-stop hidden>Остановить камеру</button><label class="inventory-photo">Распознать код на фото<input type="file" accept="image/*" data-photo></label><form data-manual><label>Код или артикул<input type="text" data-code autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" placeholder="Код, ozon:123 или wb:123"></label><button>Найти</button></form><p data-status role="status"></p><div data-result></div><details><summary>Что пока поддерживается</summary><p>Коды запоминаются после подтверждения. Новая привязка требует интернета. Поиск GTIN в открытом справочнике выполняется по кнопке. Фото без кода пока не распознаётся.</p></details></div>'
+  host.innerHTML='<div class="inventory-screen"><h1>Умная инвентаризация</h1><p class="place-meta">Сканируйте код на товаре или этикетке.</p><button type="button" class="inventory-primary" data-camera>Сканировать камерой</button><video data-video playsinline muted hidden></video><button type="button" data-stop hidden>Остановить камеру</button><label class="inventory-photo">Распознать код на фото<input type="file" accept="image/*" data-photo></label><label class="inventory-photo">Фото предмета для ИИ<input type="file" accept="image/*" capture="environment" data-ai-photo></label><div data-ai-box class="inventory-external" hidden></div><form data-manual><label>Код или артикул<input type="text" data-code autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" placeholder="Код, ozon:123 или wb:123"></label><button>Найти</button></form><p data-status role="status"></p><div data-result></div><details><summary>Что пока поддерживается</summary><p>Коды запоминаются после подтверждения. Новая привязка требует интернета. Поиск GTIN в открытом справочнике выполняется по кнопке. Искусственный интеллект распознаёт предмет по фото после вашего подтверждения. Результаты — подсказки, не учётные данные.</p></details></div>'
   const el=sel=>host.querySelector(sel), video=el('[data-video]'), start=el('[data-camera]'), stop=el('[data-stop]'), status=el('[data-status]'), result=el('[data-result]'), input=el('[data-code]')
-  let closed=false, generation=0, controls=null, matched=[], current=null, binding=null, choices=[], locations=[], productSuggestion=null
+  let closed=false, generation=0, controls=null, matched=[], current=null, binding=null, choices=[], locations=[], productSuggestion=null, aiImage=null, aiSuggestion=null, aiBusy=false
+  const aiBox=el('[data-ai-box]')
+  function clearAI(){aiImage=null;aiSuggestion=null;aiBox.hidden=true;aiBox.replaceChildren()}
   function halt() {
     generation++; controls?.stop(); controls=null
     video.srcObject?.getTracks?.().forEach(track=>track.stop())
@@ -89,7 +91,7 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
     }catch{if(!closed&&turn===generation&&result.querySelector('[data-locations]'))result.querySelector('[data-locations]').textContent='Остатки недоступны.'}
   }
   async function show(raw,format='') {
-    halt();const turn=generation,code=identifyCode(raw,format),key=inventoryCodeKey(code)
+    halt();clearAI();const turn=generation,code=identifyCode(raw,format),key=inventoryCodeKey(code)
     current={raw,format,code,key};options.remember?.({raw,format})
     input.value=code.gtin||code.raw;binding=null;locations=[];productSuggestion=null
     status.textContent=''
@@ -160,7 +162,7 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
     finally{if(!closed&&turn===generation)result.querySelectorAll('button').forEach(b=>b.disabled=false)}
   }
   start.onclick=async()=>{
-    halt();const turn=generation
+    halt();clearAI();const turn=generation
     start.disabled=true;stop.hidden=false;status.textContent='Подключение камеры…'
     try {
       if(!navigator.mediaDevices?.getUserMedia) throw Error('Камера недоступна в этом браузере')
@@ -181,7 +183,7 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
   el('[data-photo]').onchange=async e=>{
     const file=e.target.files?.[0];e.target.value=''
     if(!file)return
-    halt();const turn=generation
+    halt();clearAI();const turn=generation
     if(file.size>20*1024*1024){status.textContent='Фото больше 20 МБ.';return}
     const url=URL.createObjectURL(file)
     status.textContent='Распознаём код на устройстве…'
@@ -192,6 +194,51 @@ export function mountInventory(host,rows,onReceipt,onCatalog,options={}) {
       if(!closed&&turn===generation) show(r.getText(),formatName(r.getBarcodeFormat()))
     }catch{if(!closed&&turn===generation)status.textContent='Код не прочитан. Попробуйте более чёткое фото или ручной ввод.'}
     finally{URL.revokeObjectURL(url)}
+  }
+  el('[data-ai-photo]').onchange=async e=>{
+    const file=e.target.files?.[0];e.target.value=''
+    if(!file||aiBusy)return
+    halt();clearAI();const turn=generation
+    current=null;options.remember?.(null);result.replaceChildren();input.value=''
+    if(file.size>20*1024*1024){status.textContent='Фото больше 20 МБ.';return}
+    const url=URL.createObjectURL(file)
+    try{
+      const img=new Image();img.src=url;await img.decode()
+      if(closed||turn!==generation)return
+      const scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight))
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale))
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height)
+      aiImage=canvas.toDataURL('image/jpeg',.8)
+      if(aiImage.length>1400000)aiImage=canvas.toDataURL('image/jpeg',.6)
+      if(aiImage.length>1400000)throw Error('Фото слишком большое')
+      aiBox.hidden=false
+      aiBox.innerHTML='<img class="inventory-ai-preview" alt="Фото для распознавания"><small>Фото будет отправлено в OpenAI только по кнопке ниже. Это платный запрос. Не фотографируйте документы, людей и личные данные.</small><button type="button" class="inventory-primary" data-ai-send>Распознать с ИИ</button><button type="button" data-ai-cancel>Отменить</button><div data-ai-result></div>'
+      aiBox.querySelector('img').src=aiImage;status.textContent=''
+    }catch{if(!closed&&turn===generation)status.textContent='Не удалось открыть фото. Попробуйте JPEG или сделайте новый снимок.'}
+    finally{URL.revokeObjectURL(url)}
+  }
+  aiBox.onclick=async e=>{
+    const button=e.target.closest('button');if(!button)return
+    if(button.hasAttribute('data-ai-cancel')){halt();clearAI();return}
+    if(button.hasAttribute('data-ai-use')&&aiSuggestion){options.onNew?.(aiSuggestion);return}
+    if(!button.hasAttribute('data-ai-send')||!aiImage||aiBusy)return
+    if(!navigator.onLine){status.textContent='Распознавание ИИ требует интернета.';return}
+    const turn=generation,box=aiBox.querySelector('[data-ai-result]')
+    button.disabled=true;aiBusy=true;el('[data-ai-photo]').disabled=true
+    box.textContent='ИИ изучает фотографию…'
+    try{
+      const answer=await options.photoLookup(aiImage)
+      if(closed||turn!==generation)return
+      aiImage=null
+      const remaining=Number.isInteger(answer.remaining)?' · Осталось попыток: '+answer.remaining:''
+      if(answer.status!=='found'||!answer.result?.name){box.textContent='Предмет не определён. Сделайте более чёткое фото или внесите вручную.'+remaining;return}
+      const item=answer.result
+      const candidates=[...rows.values()].filter(r=>r.kind==='category'&&!r.deleted&&r.name.toLowerCase()===String(item.category).toLowerCase()&&ancestry(rows,r.id).valid&&!ancestry(rows,r.id).nodes.some(node=>node.archived||node.deleted))
+      aiSuggestion={name:item.name,manufacturer:item.manufacturer,model:item.model,article:item.article,parentId:candidates.length===1?candidates[0].id:null,attributes:item.attributes.map(a=>({...a,unit:''})),description:'Подсказка ИИ (требует проверки). Категория: '+[item.category,item.subcategory].filter(Boolean).join(' / ')+(item.marking?' · Маркировка: '+item.marking:'')}
+      const fields=[['Категория',[item.category,item.subcategory].filter(Boolean).join(' / ')],['Производитель',item.manufacturer],['Модель',item.model],['Артикул',item.article],['Маркировка',item.marking],...item.attributes.map(a=>[a.name,a.value])]
+      box.innerHTML='<strong class="inventory-attention">'+h(item.name)+'</strong><p class="inventory-attention">Предложение ИИ — проверьте по товару.</p>'+fields.map(([name,value])=>'<p>'+h(name)+': <span class="'+(value?'inventory-attention':'inventory-error')+'">'+h(value||'Не определено')+'</span></p>').join('')+(item.note?'<p>'+h(item.note)+'</p>':'')+'<small>'+h(remaining.replace(/^ · /,''))+'</small><button type="button" data-ai-use>Заполнить черновик карточки</button>'
+    }catch(err){if(!closed&&turn===generation){aiImage=null;box.textContent=err.status===429?'Лимит испытаний достигнут.':'ИИ недоступен. Запрос мог быть учтён. Автоматического повтора нет.'}}
+    finally{aiBusy=false;if(!closed)el('[data-ai-photo]').disabled=false}
   }
   el('[data-manual]').onsubmit=e=>{e.preventDefault();show(input.value)}
   result.oninput=e=>{if(e.target.matches('[data-find-item]'))chooser(e.target.value)}

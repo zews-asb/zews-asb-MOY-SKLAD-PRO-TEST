@@ -257,6 +257,14 @@ export function connect(store, places, catalog, stock) {
     readJournal:(criteria,marker,pageSize=30,signal)=>rpc('sklad_stock_journal',{criteria,marker,page_size:pageSize},readSession()?.access,signal),
     objectTotals:(ids,detail,after)=>rpc('sklad_stock_object_totals',{object_ids:ids,detail_id:detail,after_item:after},readSession()?.access),
     readDocument:doc_id=>rpc('sklad_stock_document',{doc_id},readSession()?.access),
+    inventoryPhoto:async(owner,image)=>{
+      const session=readSession()
+      if(!session||session.id!==owner||!navigator.onLine)throw Error('Для ИИ требуется интернет и вход.')
+      const response=await fetch(endpoint+'/functions/v1/inventory-photo-ai',{method:'POST',headers:{apikey:publicKey,Authorization:'Bearer '+session.access,'Content-Type':'application/json'},body:JSON.stringify({image}),signal:AbortSignal.timeout(60000)})
+      const data=await response.json()
+      if(!response.ok)throw Object.assign(Error('ИИ недоступен'),{status:response.status})
+      return data
+    },
     inventoryProduct:async(owner,gtin)=>{
       const session=readSession()
       if(!session||session.id!==owner||!navigator.onLine)throw Error('Для внешнего поиска нужен интернет.')

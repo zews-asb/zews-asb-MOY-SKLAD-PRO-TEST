@@ -305,6 +305,7 @@ export function mount(root,store,cloud,places,catalog,stock){
           refreshRows:async()=> (await catalog.snapshot(owner)).rows,
           onNew:proposal=>navigate('Каталог',false,()=>catalogView.openNew(proposal)),
           productLookup:gtin=>cloud.inventoryProduct(owner,gtin),
+          photoLookup:image=>cloud.inventoryPhoto(owner,image),
           remember:value=>{inventoryScan=value},
           initial:inventoryScan,
           locations:async row=>{
